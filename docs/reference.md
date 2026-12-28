@@ -5,7 +5,7 @@
 Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](README.md) show how to use them.
 
 - **Models:** [`ModelAttrs`](#modelattrs), [`Model`](#model), [`Nested`](#nested)
-- **IDs:** [`Id`](#id), [`Key`](#key), [`Key.of`](#key-of), [`Id.from_raw`](#id-from-raw), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
+- **IDs:** [`Id`](#id), [`Key`](#key), [`Key.of`](#key-of), [`Id.of`](#id-of), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
 - **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Field.starts_with`](#field-starts-with), [`Field.contains`](#field-contains), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
 - **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`text_search`](#text-search-fn), [`raw_filter`](#raw-filter-fn)
 - **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.sort_by_score`](#find-sort-by-score), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`Part`](#part), [`find_part`](#find-part-fn)
@@ -165,15 +165,15 @@ pub fn Key.of<M, V>(move raw: V) -> Key<M, V>
 
 Makes a typed key. Nothing checks that a document has this ID.
 
-<a id="id-from-raw"></a>
+<a id="id-of"></a>
 
-### `Id.from_raw`
+### `Id.of`
 
 ```blood reference
-pub fn Id.from_raw<M>(raw: bson.ObjectId) -> Id<M>
+pub fn Id.of<M>(raw: bson.ObjectId) -> Id<M>
 ```
 
-Makes a typed ID from an `ObjectId`. Nothing checks that a document has this ID.
+Makes a typed ID from an `ObjectId`, as [`Key.of`](#key-of). Nothing checks that a document has this ID.
 
 <a id="id-parse"></a>
 

@@ -13,9 +13,9 @@ test "a line with no pieces is refused before the database" {
 test "an order of an unknown customer changes no stock" {
     provide { typeo.Recorder } {
         typeo.RecorderControl.reply(.Count(0))
-        let id: typeo.Id<Item> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let id: typeo.Id<Item> = typeo.Id.of(bson.ObjectId.ZERO)
         let reason = try {
-            place(typeo.Id.from_raw(bson.ObjectId.ZERO), [Wish { item: id, pieces: Pieces(1) }])?
+            place(typeo.Id.of(bson.ObjectId.ZERO), [Wish { item: id, pieces: Pieces(1) }])?
             "it was accepted"
         } catch {
             Refused.NoCustomer => "no customer",

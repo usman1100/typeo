@@ -3,9 +3,9 @@
 > **Use typeo with test data only.** Blood, the driver and typeo are before version 1.0, and Blood's TLS has no security
 > audit. MongoDB Atlas needs TLS.
 
-typeo 0.7 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
+typeo 0.9 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
 
-## Not in version 0.7
+## Not in version 0.9
 
 | Missing | Use this |
 |---|---|
@@ -32,7 +32,7 @@ typeo 0.7 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one serve
 - `.set()` cannot change one field of a nested struct. `.inc()`, `.push()`, `.add_to_set()` and `.pull()` can.
 - An update can change each field one time.
 - An index that you make with the driver is in `unknown` in the report of `typeo.sync_indexes`.
-- `typeo.Store` can get new operations in each version before 1.0. If you write your own layer for it, you must then add them.
+- `typeo.Store` can get new operations in each version. If you write your own layer for it, you must then add them.
 - `typeo.Store` is not shareable. In parallel work, such as `std.tasks.par_map`, each worker must provide its own
   `typeo.mongo.Live(db)`. The client can be the same. Do this in a function with `needs { mongo.Io }` that the worker calls: Blood does
   not accept the `provide` directly in the closure.

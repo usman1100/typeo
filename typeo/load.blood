@@ -62,7 +62,7 @@ priv fn load_all<M: Model, R: bson.Decode, K: bson.Encode + bson.Decode + Eq + H
         let end = std.num.min(start + LOAD_PAGE, wanted.len())
         let some: Vec<K> = [ id.clone() for id in wanted[start..end] ]
         let page = q.clone()
-        let by_id: Filter<M> = Filter { query: bson.doc().with("_id", bson.doc().with(r"$in", some)) }
+        let by_id: Filter<M> = Filter { query: among("_id", [ bson.value(id) for id in some ]) }
         page.filter = if q.filter.query.is_empty() { by_id } else { q.filter.and(by_id) }
         let found = fetch(page, end - start)?
         for i in 0..found.len() {

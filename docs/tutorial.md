@@ -48,10 +48,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.9.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.9.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -128,7 +128,7 @@ namespace shop
 test "a sale changes the stock only if there are enough pieces" {
     provide { typeo.Recorder } {
         typeo.RecorderControl.reply(.Updated(typeo.UpdateCounts { matched: 0, modified: 0 }))
-        assert !sell(typeo.Id.from_raw(bson.ObjectId.ZERO), 2)?
+        assert !sell(typeo.Id.of(bson.ObjectId.ZERO), 2)?
 
         let sent = typeo.RecorderControl.sent()
         assert sent.len() == 1

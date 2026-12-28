@@ -34,7 +34,7 @@ test "a group sends the documents, the totals and the groups in this order" {
 {"$limit":3}"#
         typeo.RecorderControl.reply(.Documents([]))
         assert Login.find(typeo.every()).group([t.day.key_date(l.made_at, .Month, "Asia/Karachi"), t.title.key(l.name), t.size.sum(l.count)]).first()? is .None
-        assert pipeline().contains(r#""k0":{"$dateTrunc":{"date":"$made_at","unit":"month","timezone":"Asia/Karachi"}}"#)
+        assert pipeline().contains(r#""k0":{"$dateTrunc":{"date":"$made_at","unit":"month","timezone":{"$literal":"Asia/Karachi"}}}"#)
         assert pipeline().ends_with(r#"{"$limit":1}"#)
     }
 }

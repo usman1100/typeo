@@ -31,7 +31,7 @@ priv fn stored() -> bson.Document {
     bson.doc().with("_id", bson.ObjectId.ZERO).with("name", "Bolt").with("grade", "New")
 }
 
-priv fn bolt() -> Item { Item { id: typeo.Id.from_raw(bson.ObjectId.ZERO), name: "Bolt", grade: .New, note: .None } }
+priv fn bolt() -> Item { Item { id: typeo.Id.of(bson.ObjectId.ZERO), name: "Bolt", grade: .New, note: .None } }
 
 test "each operator writes its MongoDB operator" {
     let f = Item.fields()

@@ -58,7 +58,14 @@ pub fn Field.gte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filte
 
 /// The value is one of `values`. An empty list selects nothing.
 pub fn Field.one_of<M, V: bson.Encode>(f: Field<M, V>, values: Vec<V>) -> Filter<M> from {} {
-    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$in", values)) }
+    Filter { query: among(f.path, [ bson.value(v) for v in values ]) }
+}
+
+/// `$$in` reads a pattern in its list as a search. So a list with a pattern needs one `$$eq` for each value.
+priv fn among(path: str, values: Vec<bson.Value>) -> bson.Document from {} {
+    let patterns = for v in values { if v is .Regex(_) { break true } } else { false }
+    if !patterns { return bson.doc().with(path, bson.doc().with(r"$in", values)) }
+    bson.doc().with(r"$or", [ bson.doc().with(path, bson.doc().with(r"$eq", v)) for v in values ])
 }
 
 /// The document does not have the field. Use it to find old documents.

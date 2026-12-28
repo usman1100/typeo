@@ -40,7 +40,7 @@ pub fn Field.key_date<R, M, V: Date, W: Date>(target: Field<R, V>, source: Field
         .Month => "month",
         .Year => "year",
     }
-    let parts = bson.doc().with("date", "$$${source.path}").with("unit", unit).with("timezone", zone)
+    let parts = bson.doc().with("date", "$$${source.path}").with("unit", unit).with("timezone", bson.doc().with(r"$literal", zone))
     column(target.path, .Document(bson.doc().with(r"$dateTrunc", parts)), true)
 }
 

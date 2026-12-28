@@ -30,10 +30,10 @@ priv fn number(n: u64) -> bson.ObjectId fails { bson.Error } { bson.ObjectId.par
 
 test "a load asks one time for each ID, and tells which are missing" {
     provide { typeo.Recorder } {
-        let (a, b): (typeo.Id<Buyer>, typeo.Id<Buyer>) = (typeo.Id.from_raw(number(1)?), typeo.Id.from_raw(number(2)?))
+        let (a, b): (typeo.Id<Buyer>, typeo.Id<Buyer>) = (typeo.Id.of(number(1)?), typeo.Id.of(number(2)?))
         typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", a).with("name", "Ann")]))
         let land: typeo.Key<Country, str> = typeo.Key.of("PK")
-        let bills = [Bill { id: typeo.Id.from_raw(number(9)?), buyer: x, land: land.clone() } for x in [a, b, a]]
+        let bills = [Bill { id: typeo.Id.of(number(9)?), buyer: x, land: land.clone() } for x in [a, b, a]]
         let buyers = typeo.load([ x.buyer for x in bills ])?
         assert buyers.len() == 1 && buyers.missing() == [b]
         assert buyers.get(a) is .Some(x) && x.name == "Ann"
@@ -49,7 +49,7 @@ test "a load of nothing sends nothing, and a large one uses pages" {
     provide { typeo.Recorder } {
         let none: Vec<typeo.Id<Buyer>> = []
         assert typeo.load(none)?.len() == 0 && typeo.RecorderControl.sent().is_empty()
-        let many: Vec<typeo.Id<Buyer>> = [typeo.Id.from_raw(number(i)?) for i in 0..1001]
+        let many: Vec<typeo.Id<Buyer>> = [typeo.Id.of(number(i)?) for i in 0..1001]
         for _i in 0..2 { typeo.RecorderControl.reply(.Documents([])) }
         let f = Buyer.fields()
         assert BuyerName.find(f.town.eq("Lahore")).load(many)?.missing().len() == 1001

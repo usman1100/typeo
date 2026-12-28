@@ -4,7 +4,7 @@ If typeo cannot express a query, write it as BSON. Each such place has the word 
 
 > typeo does not check raw BSON. Never build it from a document or a field name that a user sent: `{"$ne": null}` in the
 > place of a password selects all users. A **value** from a user is safe if you put it after an operator:
-> `bson.doc().with("sku", bson.doc().with(r"$eq", text))`.
+> `bson.doc().with("sku", bson.doc().with(r"$eq", text))`. See [Security](security.md).
 
 ## Filters
 
