@@ -1,0 +1,13 @@
+// error: one field or none
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "a")
+pub struct TwoCreated {
+    @typeo.Model(id)
+    pub id: str,
+    @typeo.Model(created)
+    pub a: bson.DateTime,
+    @typeo.Model(created)
+    pub b: bson.DateTime,
+}

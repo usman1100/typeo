@@ -1,0 +1,9 @@
+// error: different type
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartNotOptional {
+    @typeo.Part(id)
+    pub id: typeo.Id<Item>,
+    pub note: str,
+}

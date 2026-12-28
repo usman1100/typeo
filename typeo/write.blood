@@ -60,6 +60,9 @@ priv fn prepare<M: Model + bson.Encode + bson.Decode>(draft: Result<bson.Documen
         .Ok(d) => d.clone(),
         .Err(e) => fail not_valid(e),
     }
+    for key in [Model.created_field<M>(), Model.updated_field<M>()] {
+        if !key.is_empty() && !start.contains(key) { start.push(key, Store.now()) }
+    }
     let whole = if start.contains("_id") { start } else { with_id(start, bson.value(Store.new_id())) }
     // The read adds the defaults and checks the refined types.
     let made = try { bson.from_document<M>(whole)? } catch { e => fail not_valid(e) }
@@ -224,8 +227,17 @@ pub fn Update.run<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> U
     try { Store.update(c)? } catch { e => fail from_store(e) }
 }
 
+/// The update with the time in the `updated` field. An update without steps changes nothing.
+priv fn stamped<M: Model, P>(u: Update<M, P>) -> Update<M, P> from {} needs { Store } {
+    let out = u.clone()
+    let key = Model.updated_field<M>()
+    if !key.is_empty() && !changed_paths(u).is_empty() { out.sets.insert(key, Store.now()) }
+    out
+}
+
 /// Checks the rules and gives the update as MongoDB gets it.
-priv fn Update.operators<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> bson.Document from {} needs { Store } fails { Error } {
+priv fn Update.operators<M: Model + bson.Encode + bson.Decode, P>(q: Update<M, P>) -> bson.Document from {} needs { Store } fails { Error } {
+    let u = stamped(q)
     if u.problem is .Some(e) { fail e.clone() }
     check_rules(u.sets, Model.rules<M>())?
     try { Model.check_refined<M>(.Document(u.sets.clone()))? } catch { e => fail not_valid(e) }

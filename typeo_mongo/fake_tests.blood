@@ -75,3 +75,13 @@ test "a duplicate key names its index" {
     assert index_name(r#"E11000 duplicate key error collection: shop.items index: sku_1 dup key: { sku: "B-10" }"#) == "sku_1"
     assert index_name("duplicate key") == ""
 }
+
+test "a lost connection in a read is not an unknown outcome" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        for _i in 0..3 { fake.reply("find", .Disconnect) }
+        let db = fake.client().database("shop")
+        provide { Live(db) } { assert (try Item.find(typeo.every()).all()) is .Err(.Store { restart_transaction: false, .. }) }
+    }
+}

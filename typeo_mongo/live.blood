@@ -20,15 +20,17 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
         ids.with { mut g => g.next(seconds) }
     }
 
+    fn now() -> bson.DateTime { bson.DateTime.from_millis(std.sys.Clock.wall().ns / 1_000_000) }
+
     fn find(c: typeo.FindCommand) -> Vec<bson.Document> fails { typeo.StoreError } {
         // The cursor borrows the collection, so the collection needs a name.
         let items = db.collection(c.collection)
-        let options = mongo.FindOptions { sort: c.sort.clone(), skip: c.skip, limit: c.limit }
-        try { items.find(c.filter, options)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+        let options = mongo.FindOptions { sort: c.sort.clone(), projection: c.projection.clone(), skip: c.skip, limit: c.limit }
+        try { items.find(c.filter, options)?.all<bson.Document>()? } catch { e => fail read_error(e) }
     }
 
     fn count(c: typeo.CountCommand) -> u64 fails { typeo.StoreError } {
-        try { db.collection(c.collection).count_documents(c.filter)? } catch { e => fail store_error(e) }
+        try { db.collection(c.collection).count_documents(c.filter)? } catch { e => fail read_error(e) }
     }
 
     fn insert(c: typeo.InsertCommand) fails { typeo.StoreError } {
@@ -76,13 +78,14 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
     fn list_indexes(collection: str) -> Vec<bson.Document> fails { typeo.StoreError } {
         try { db.collection(collection).list_indexes()? } catch {
             // NamespaceNotFound: the collection does not exist yet.
-            e => if e.code() == .Some(26) { [] } else { fail store_error(e) },
+            e => if e.code() == .Some(26) { [] } else { fail read_error(e) },
         }
     }
 
     fn create_index(c: typeo.IndexCommand) fails { typeo.StoreError } {
         let more = if c.sparse { bson.doc().with("sparse", true) } else { bson.doc() }
-        try { let _ = db.collection(c.collection).create_index(c.keys, mongo.IndexOptions { unique: c.unique, more })? } catch { e => fail store_error(e) }
+        let expiry: Option<u32> = if c.expires_after is .Some(seconds) { .Some(seconds.to_u32()) } else { .None }
+        try { let _ = db.collection(c.collection).create_index(c.keys, mongo.IndexOptions { unique: c.unique, expire_after_seconds: expiry, more })? } catch { e => fail store_error(e) }
     }
 }
 
@@ -90,6 +93,11 @@ priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Rand
     let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Failed { message: "no random bytes for new IDs: $e" } }
     let process = [seed[0], seed[1], seed[2], seed[3], seed[4]]
     std.sync.Mutex.new(bson.ObjectIdGenerator.new(process, std.bytes.load_u32_le(seed, 4)))
+}
+
+/// A read changes nothing, so its outcome is never unknown.
+priv fn read_error(e: mongo.Error) -> typeo.StoreError {
+    .Failed { message: "$e", code: e.code(), restart_transaction: e.has_label("TransientTransactionError") }
 }
 
 priv fn store_error(e: mongo.Error) -> typeo.StoreError {

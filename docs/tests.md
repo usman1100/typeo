@@ -24,6 +24,7 @@ test "low stock is sorted by name" {
 | Command | Answer |
 |---|---|
 | `all`, `all_checked`, `first`, `raw_aggregate` | `.Documents([..])` |
+| `each` | `.Documents([..])`, and one more for each 1,000 documents |
 | `count`, `delete_one`, `delete_many` | `.Count(n)` |
 | `insert` | `.Inserted` |
 | `insert_many` | `.Inserted`, or `.InsertedSome { stored, failure }` if it stops |
@@ -59,6 +60,9 @@ test "a negative stock is not sent" {
 ```
 
 The IDs that typeo makes in a test are always `000000000000000000000001`, `000000000000000000000002`, and so on.
+
+The time for `created` and `updated` fields is the start of 1970. Change it with
+`typeo.RecorderControl.set_now(bson.DateTime.from_millis(5000))`.
 
 ## With a server
 

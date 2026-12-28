@@ -571,3 +571,100 @@ test "live: find_and_update gives each document to one worker, in order" {
         assert taken == ["a", "b", "c"]
     }
 }
+
+@derive(typeo.Part, Eq, Show)
+struct ItemStock {
+    @typeo.Part(id)
+    id: typeo.Id<Item>,
+    stock: i64 = 0,
+}
+
+@tag("live")
+test "live: each visits every document one time, also if it changes them" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_each")?
+        defer client.close()
+        let db = client.database("typeo_each")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let many: Vec<Item.New> = [Item.New { sku: "P-$i", stock: i } for i in 0..2500i64]
+            Item.insert_many(many).run()?
+            let (seen, total): (u64, i64) = (0, 0)
+            Item.find(f.stock.gte(0)).each { item =>
+                seen += 1
+                total += item.stock
+                if item.stock % 100 == 0 { let _ = Item.update_one(f.id.eq(item.id)).inc(f.stock, 10_000).run()? }
+            }?
+            assert seen == 2500 && total == 2499 * 2500 / 2
+            seen = 0
+            ItemStock.find(f.stock.lt(1500)).skip(10).limit(1200).each { _s => seen += 1 }?
+            assert seen == 1200
+
+            // An ID of a different type is not left out: the read reports it.
+            db.collection("items").insert_one(bson.doc().with("_id", bson.DateTime.from_millis(0)).with("sku", "wrong"))?
+            assert (try ItemStock.find(typeo.every()).each { _s => seen += 1 }) is .Err(.BadDocument { path, .. }) && path == "_id"
+        }
+    }
+}
+
+@tag("live")
+test "live: a part gets only its fields" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_part")?
+        defer client.close()
+        let db = client.database("typeo_part")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let bolt = Item.insert(.{ sku: "B-10", stock: 5, note: .Some("x") }).run()?
+            // The part does not have this field, so its wrong type does not matter.
+            db.collection("items").update_one(bson.doc(), bson.doc().with(r"$set", bson.doc().with("tags", 5i32)))?
+            assert ItemStock.find(f.note.eq("x")).sort(f.sku.asc()).all()? == [ItemStock { id: bolt.id, stock: 5 }]
+            assert (try Item.find(typeo.every()).all()) is .Err(.BadDocument { .. })
+        }
+    }
+}
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "logins")
+struct Login {
+    @typeo.Model(id)
+    id: typeo.Id<Login>,
+    name: str,
+    @typeo.Model(created)
+    made_at: std.time.Timestamp,
+    @typeo.Model(updated)
+    seen_at: bson.DateTime,
+    @typeo.Model(expires_after: 1)
+    ends_at: Option<bson.DateTime>,
+}
+
+@tag("live")
+test "live: typeo stores the times, and MongoDB deletes the old documents" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_times")?
+        defer client.close()
+        let db = client.database("typeo_times")
+        client.database("admin").run_command(bson.doc().with("setParameter", 1i32).with("ttlMonitorSleepSecs", 1i32))?
+        provide { typeo.mongo.Live(db) } {
+            assert typeo.sync_indexes([Login.spec()])?.created.len() == 1
+            let again = typeo.sync_indexes([Login.spec()])?
+            assert again.created.is_empty() && again.different.is_empty() && again.unknown.is_empty()
+
+            let f = Login.fields()
+            let before = std.sys.Clock.wall().ns / 1_000_000
+            let made = Login.insert(.{ name: "stays" }).run()?
+            assert made.seen_at.millis() >= before && made.seen_at.millis() <= before + 60_000
+            assert Login.find(f.id.eq(made.id)).first()? == .Some(made.clone())
+            // The next time must be a later millisecond.
+            loop { if std.sys.Clock.wall().ns / 1_000_000 > made.seen_at.millis() { break } }
+            let changed = Login.find_and_update(f.id.eq(made.id)).set(.{ name: .Set("changed") }).run()?
+            assert changed is .Some(c) && c.made_at == made.made_at && c.seen_at.millis() > made.seen_at.millis()
+
+            Login.insert(.{ name: "old", ends_at: .Some(bson.DateTime.from_millis(1000)) }).run()?
+            // The server looks for old documents each second here.
+            let until = std.sys.Clock.wall().ns + 30_000_000_000
+            loop { if Login.find(typeo.every()).count()? == 1 || std.sys.Clock.wall().ns > until { break } }
+            assert Login.find(typeo.every()).all()?.len() == 1
+        }
+    }
+}

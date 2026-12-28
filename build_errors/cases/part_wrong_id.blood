@@ -1,0 +1,9 @@
+// error: typeo.Id<Item>
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartWrongId {
+    @typeo.Part(id)
+    pub id: i64,
+    pub name: str,
+}

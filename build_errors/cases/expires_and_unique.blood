@@ -1,0 +1,11 @@
+// error: remove the other one
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "a")
+pub struct ExpiresAndUnique {
+    @typeo.Model(id)
+    pub id: str,
+    @typeo.Model(expires_after: 60, unique)
+    pub at: bson.DateTime,
+}

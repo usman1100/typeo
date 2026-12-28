@@ -1,0 +1,9 @@
+// error: needs the same default
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartMissingDefault {
+    @typeo.Part(id)
+    pub id: typeo.Id<Item>,
+    pub stock: i64,
+}

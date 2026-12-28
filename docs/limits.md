@@ -3,20 +3,20 @@
 > **Use typeo with test data only.** Blood, the driver and typeo are before version 1.0, and Blood's TLS has no security
 > audit. MongoDB Atlas needs TLS.
 
-typeo 0.2 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
+typeo 0.3 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
 
-## Not in version 0.2
+## Not in version 0.3
 
 | Missing | Use this |
 |---|---|
 | References between collections | Store the ID, and do a second query |
 | An upsert that returns the document, and a delete that returns it | `find_one_and_update` and `find_one_and_delete` of the driver |
 | Different writes in one command | `bulk_write` of the driver |
-| Reads of only some fields | `typeo.raw_aggregate` with `$project` |
+| A part of a nested struct, or of a model whose ID is not a `typeo.Id` | `typeo.raw_aggregate` with `$project` |
 | Text search and patterns | `typeo.raw_filter` |
-| Indexes that delete old documents (TTL), partial indexes and text indexes | `create_index` of the driver |
-| Cursors for very large results | Pages, or `find` of the driver |
-| Automatic timestamps, and functions that run before a save | Set the values in your code |
+| Partial indexes and text indexes | `create_index` of the driver |
+| `.each` with a sort, or for an aggregation | Pages, or `find` and `aggregate` of the driver |
+| Functions that run before a save | A function of your own that does the write |
 | Automatic migrations | [Change a model](change-a-model.md) |
 | A different name for a field in MongoDB | The same name in the struct |
 

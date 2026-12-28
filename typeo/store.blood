@@ -16,6 +16,8 @@ pub enum StoreError {
 pub struct FindCommand {
     pub collection: str,
     pub filter: bson.Document,
+    /// The fields to return, such as `{ name: 1 }`. Empty for all fields.
+    pub projection: bson.Document = bson.Document.new(),
     pub sort: bson.Document,
     pub skip: u64,
     /// The maximum number of documents. It is never 0.
@@ -110,6 +112,8 @@ pub struct IndexCommand {
     pub unique: bool,
     /// The index leaves out documents that do not have the field.
     pub sparse: bool,
+    /// MongoDB deletes a document this number of seconds after the date in the field.
+    pub expires_after: Option<u64> = .None,
 }
 
 /// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
@@ -119,6 +123,8 @@ pub struct IndexCommand {
 pub service Store {
     /// Makes an ID. This does not use the network.
     fn new_id() -> bson.ObjectId
+    /// The time for `created` and `updated` fields. This does not use the network.
+    fn now() -> bson.DateTime
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
     fn count(c: CountCommand) -> u64 fails { StoreError }
     fn insert(c: InsertCommand) fails { StoreError }

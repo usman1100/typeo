@@ -1,0 +1,11 @@
+// error: needs a date
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "a")
+pub struct ExpiresOnNumber {
+    @typeo.Model(id)
+    pub id: str,
+    @typeo.Model(expires_after: 60)
+    pub at: i64,
+}

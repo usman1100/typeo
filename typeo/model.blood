@@ -11,6 +11,12 @@ pub struct ModelAttrs {
     pub unique: bool = false,
     /// On a field: an index that makes a search faster.
     pub index: bool = false,
+    /// On a date: an index that deletes the document this number of seconds after the date.
+    pub expires_after: i64 = 0,
+    /// On one date: typeo stores the time of the insert.
+    pub created: bool = false,
+    /// On one date: typeo stores the time of the insert, and of each update.
+    pub updated: bool = false,
     /// On a number: the smallest value that a write accepts.
     pub min: i64 = 0,
     /// On a number: the largest value that a write accepts.
@@ -40,8 +46,8 @@ pub struct ModelAttrs {
 ///
 /// - `Item.fields()`: a typed field for each field of the struct, for filters and sorts.
 /// - `Item.New`: the values for `Item.insert(new)` and `Item.insert_many([new])`. A field with a default can be left out, and so
-///   can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
-/// - `Item.Patch`: the changes for `.set(patch)`, without the ID.
+///   can an `Id` and a `created` or `updated` field, which typeo then makes. If the default is not a literal, the type is an `Option`.
+/// - `Item.Patch`: the changes for `.set(patch)`, without the ID and the `created` and `updated` fields.
 /// - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
 /// - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.upsert_one`, `Item.find_and_update`,
 ///   `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
@@ -79,7 +85,7 @@ pub struct ModelAttrs {
         typeo.Insert, typeo.insert, typeo.InsertMany, typeo.insert_many, typeo.upsert, typeo.FindAndUpdate, typeo.find_and_update,
         typeo.Update, typeo.update, typeo.Delete, typeo.delete,
         typeo.Change, typeo.OptionalChange, typeo.Patch, typeo.Rule.derived,
-        typeo.Spec, typeo.Spec.derived, typeo.IndexDefinition.derived,
+        typeo.Spec, typeo.Spec.derived, typeo.IndexDefinition.derived, typeo.IndexDefinition.derived_expiring,
         typeo.FieldChange.derived, typeo.FieldChange.derived_optional,
         typeo.Field.derived, typeo.internal.open, typeo.internal.put, typeo.internal.put_option,
         typeo.internal.close, typeo.internal.check, typeo.internal.has, typeo.internal.take,
@@ -90,6 +96,10 @@ pub trait Model {
     fn collection() -> str from {};
     /// The rules of all fields.
     fn rules() -> Vec<Rule> from {};
+    /// The name of the field that has the time of the insert. Empty if there is none.
+    fn created_field() -> str from {};
+    /// The name of the field that has the time of the last change. Empty if there is none.
+    fn updated_field() -> str from {};
     /// Checks the refined types of the fields that the document `v` has.
     fn check_refined(v: bson.Value) fails { bson.Error };
 }

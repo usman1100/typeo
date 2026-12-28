@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (not released)
+
+- `.each { item => .. }` on a read: any number of documents, with only 1,000 in memory.
+- `@derive(typeo.Part)`: reads only some fields of a model. The build compares them with the model.
+- `expires_after` on a date field, and `typeo.expiring_index`: MongoDB deletes old documents.
+- `created` and `updated` on a date field: typeo stores the time of the insert and of the last update.
+- Fixed: a read that lost its connection gave `OutcomeUnknown`, which is only for writes. Now it gives `Store`.
+
+Changes that can stop your build:
+
+- `typeo.Find` has two types: `typeo.Find<Item, Item>` in place of `typeo.Find<Item>`. The second one is what the read gives.
+- `typeo.Store` has the new operation `now`. `FindCommand` has the new field `projection`, and `IndexCommand` has
+  `expires_after`. This is important only if you wrote your own layer.
+
 ## 0.2.0 (2026-12-28)
 
 - `Item.insert_many`: typeo checks all documents before it sends them. If MongoDB stops, `typeo.Error.InsertStopped` tells how
