@@ -7,7 +7,7 @@ You need Blood 0.0.25 and Docker.
 
 ## 1. Make the project
 
-Make this layout. Copy the `typeo` and `typeo_mongo` folders from the typeo repository.
+Make this layout.
 
 ```text
 my_app/
@@ -18,8 +18,6 @@ my_app/
     stock.blood
     stock_tests.blood
     main.blood
-  typeo/
-  typeo_mongo/
 ```
 
 `workspace.blood` names the members. The grants let the driver read certificates and use the network.
@@ -27,7 +25,7 @@ my_app/
 ```blood file=workspace.blood
 Workspace {
     toolchain: "0.0.25"
-    members: ["shop", "typeo", "typeo_mongo"]
+    members: ["shop"]
     grants: [
         Grant { via: ["mongo", "tls"], caps: [.Fs] }
         Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }
@@ -50,8 +48,12 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", caps: [] }
-        Dep { name: "typeo.mongo", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.1.0", path: "typeo" }, caps: [] }
+        Dep {
+            name: "typeo.mongo"
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.1.0", path: "typeo_mongo" }
+            caps: [.Clock, .Fs, .Net, .Random]
+        }
     ]
 }
 ```
