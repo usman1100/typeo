@@ -105,6 +105,12 @@ typeo sends nothing and gives `Invalid` if the inserted document could be differ
 | `f.note.eq("old")` in the filter | a `note`, or a `.set` of it, because MongoDB copies this value from the filter |
 | `.pull(f.tags, "new")` | This step is not possible |
 
+`.run()` gives the numbers. To get the document, use `.run_and_get()`. This is "find it, or make it" as one step:
+
+```blood
+let bolt = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10", name: "Bolt" }).run_and_get()?
+```
+
 ## Update and get the document
 
 `find_and_update` changes one document and returns it. MongoDB does both as one step, so no other user can change the
@@ -169,6 +175,14 @@ let deleted = Item.delete_many(f.stock.eq(0)).run()?
 
 The result is the number of deleted documents. `delete_one` and `delete_many` always need a filter, so an empty call
 stops the build. To delete all documents, write `typeo.every()`.
+
+`find_and_delete` deletes one document and returns it, as one step. Two workers never get the same document:
+
+```blood
+let job = Item.find_and_delete(f.stock.eq(0)).sort(f.id.asc()).run()?
+```
+
+The result is `.None` if no document matches. If the document does not fit the struct, you get `BadDocument`, but it is deleted.
 
 ## Writes and lost connections
 

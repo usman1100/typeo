@@ -227,6 +227,30 @@ pub fn Update.run<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> U
     try { Store.update(c)? } catch { e => fail from_store(e) }
 }
 
+/// As [[Update.run]] for an `upsert_one`, but it returns the document: the one that matched, with the
+/// changes, or the new one. MongoDB does both as one step.
+///
+/// ```blood
+/// let item = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10", name: "Bolt" }).run_and_get()?
+/// ```
+///
+/// For an update without a new document, use [[FindAndUpdate]]. This fails with [[Error.Invalid]].
+pub fn Update.run_and_get<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> M from {} needs { Store } fails { Error } {
+    if u.draft is .None { fail .Invalid { field: "", rule: "an upsert in `run_and_get`: use `find_and_update`" } }
+    let c = FindAndUpdateCommand {
+        collection: Model.collection<M>(),
+        filter: u.filter.document(),
+        sort: bson.doc(),
+        update: u.operators()?,
+        return_new: true,
+        upsert: true,
+    }
+    match (try { Store.find_and_update(c)? } catch { e => fail from_store(e) }) {
+        .Some(d) => read_document<M>(d)?,
+        .None => fail .Store { message: "MongoDB returned no document for an upsert" },
+    }
+}
+
 /// The update with the time in the `updated` field. An update without steps changes nothing.
 priv fn stamped<M: Model, P>(u: Update<M, P>) -> Update<M, P> from {} needs { Store } {
     let out = u.clone()
@@ -344,6 +368,33 @@ pub fn delete<M>(filter: Filter<M>, many: bool) -> Delete<M> from {} { Delete { 
 pub fn Delete.run<M: Model>(q: Delete<M>) -> u64 needs { Store } fails { Error } {
     let c = DeleteCommand { collection: Model.collection<M>(), filter: q.filter.document(), many: q.many }
     try { Store.delete(c)? } catch { e => fail from_store(e) }
+}
+
+/// Removes one document and returns it. MongoDB does both as one step.
+pub struct FindAndDelete<M> {
+    priv filter: Filter<M>,
+    priv order: bson.Document,
+}
+
+/// Starts a delete that returns the document. `Item.find_and_delete(filter)` calls this.
+pub fn find_and_delete<M>(filter: Filter<M>) -> FindAndDelete<M> from {} { FindAndDelete { filter: filter.clone(), order: bson.doc() } }
+
+/// Selects which document goes if more than one matches: the first one in this order. The next call
+/// applies to documents that are equal in this one.
+pub fn FindAndDelete.sort<M>(move q: FindAndDelete<M>, order: Order<M>) -> FindAndDelete<M> {
+    q.order.insert(order.path, order.direction)
+    q
+}
+
+/// Deletes the document and returns it. The result is `.None` if no document matches.
+///
+/// If it fails with [[Error.BadDocument]], the document is deleted, but it did not fit the struct.
+pub fn FindAndDelete.run<M: Model + bson.Decode>(q: FindAndDelete<M>) -> Option<M> from {} needs { Store } fails { Error } {
+    let c = FindAndDeleteCommand { collection: Model.collection<M>(), filter: q.filter.document(), sort: q.order.clone() }
+    match (try { Store.find_and_delete(c)? } catch { e => fail from_store(e) }) {
+        .Some(d) => .Some(read_document<M>(d)?),
+        .None => .None,
+    }
 }
 
 // Called by the code that `@derive(typeo.Model)` writes. Not for direct use.

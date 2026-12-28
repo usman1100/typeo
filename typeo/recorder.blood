@@ -10,6 +10,7 @@ pub enum Command {
     InsertMany(InsertManyCommand),
     Update(UpdateCommand),
     FindAndUpdate(FindAndUpdateCommand),
+    FindAndDelete(FindAndDeleteCommand),
     Delete(DeleteCommand),
     Aggregate(AggregateCommand),
     ListIndexes(str),
@@ -18,7 +19,8 @@ pub enum Command {
 
 /// An answer that a test prepares for the [[Recorder]].
 pub enum Reply {
-    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, one document or none.
+    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, `find_and_delete` and
+    /// `run_and_get`, one document or none.
     Documents(Vec<bson.Document>),
     /// For `count`, and the number of deleted documents for `delete`.
     Count(u64),
@@ -117,6 +119,12 @@ pub layer Recorder: Store, RecorderControl {
 
     fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError } {
         let .Documents(documents) = answer(state, .FindAndUpdate(c.clone()))? else { fail wrong_answer() }
+        if documents.len() > 1 { fail wrong_answer() }
+        documents.get_cloned(0)
+    }
+
+    fn find_and_delete(c: FindAndDeleteCommand) -> Option<bson.Document> fails { StoreError } {
+        let .Documents(documents) = answer(state, .FindAndDelete(c.clone()))? else { fail wrong_answer() }
         if documents.len() > 1 { fail wrong_answer() }
         documents.get_cloned(0)
     }

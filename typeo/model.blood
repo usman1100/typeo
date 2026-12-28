@@ -50,7 +50,7 @@ pub struct ModelAttrs {
 /// - `Item.Patch`: the changes for `.set(patch)`, without the ID and the `created` and `updated` fields.
 /// - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
 /// - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.upsert_one`, `Item.find_and_update`,
-///   `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
+///   `Item.find_and_delete`, `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
 ///
 /// A read ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
 /// A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value gives
@@ -72,6 +72,7 @@ pub struct ModelAttrs {
         "fn {T}.update_many",
         "fn {T}.upsert_one",
         "fn {T}.find_and_update",
+        "fn {T}.find_and_delete",
         "fn {T}.delete_one",
         "fn {T}.delete_many",
         "impl bson.Encode for {T}",
@@ -83,7 +84,7 @@ pub struct ModelAttrs {
         bson.Encode, bson.Decode, bson.Document, std.Option, std.Vec,
         typeo.Field, typeo.Filter, typeo.Find, typeo.find,
         typeo.Insert, typeo.insert, typeo.InsertMany, typeo.insert_many, typeo.upsert, typeo.FindAndUpdate, typeo.find_and_update,
-        typeo.Update, typeo.update, typeo.Delete, typeo.delete,
+        typeo.FindAndDelete, typeo.find_and_delete, typeo.Update, typeo.update, typeo.Delete, typeo.delete,
         typeo.Change, typeo.OptionalChange, typeo.Patch, typeo.Rule.derived,
         typeo.Spec, typeo.Spec.derived, typeo.IndexDefinition.derived, typeo.IndexDefinition.derived_expiring,
         typeo.FieldChange.derived, typeo.FieldChange.derived_optional,

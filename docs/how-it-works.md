@@ -27,7 +27,7 @@ A version before 1.0 can add operations to `typeo.Store`, and you must then add 
 | `Item.Fields`, `Item.fields()` | A `typeo.Field<Item, V>` for each field |
 | `Item.New` | The values for an insert |
 | `Item.Patch` | `.Unchanged`, `.Set(v)` and, for an optional field, `.Clear` |
-| `Item.find`, `insert`, `insert_many`, `update_one`, `update_many`, `upsert_one`, `find_and_update`, `delete_one`, `delete_many` | Short calls to typeo |
+| `Item.find`, `insert`, `insert_many`, `update_one`, `update_many`, `upsert_one`, `find_and_update`, `find_and_delete`, `delete_one`, `delete_many` | Short calls to typeo |
 | `Item.spec()` | The indexes |
 | `bson.Encode`, `bson.Decode` | The BSON mapping |
 

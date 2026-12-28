@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn load_wrong_model(ids: Vec<typeo.Id<Order>>) -> typeo.Loaded<typeo.Id<Item>, Item> from {} needs { typeo.Store } fails { typeo.Error } { Item.find(typeo.every()).load(ids)? }

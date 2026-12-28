@@ -9,14 +9,15 @@ Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](READM
 - **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Field.starts_with`](#field-starts-with), [`Field.contains`](#field-contains), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
 - **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`text_search`](#text-search-fn), [`raw_filter`](#raw-filter-fn)
 - **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.sort_by_score`](#find-sort-by-score), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`Part`](#part), [`find_part`](#find-part-fn)
-- **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`upsert`](#upsert-fn)
+- **References:** [`Loaded`](#loaded), [`Loaded.get`](#loaded-get), [`Loaded.len`](#loaded-len), [`Loaded.missing`](#loaded-missing), [`load`](#load-fn), [`load_keys`](#load-keys-fn), [`Find.load`](#find-load), [`Find.load_keys`](#find-load-keys)
+- **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`Update.run_and_get`](#update-run-and-get), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`FindAndDelete`](#findanddelete), [`find_and_delete`](#find-and-delete-fn), [`FindAndDelete.sort`](#findanddelete-sort), [`FindAndDelete.run`](#findanddelete-run), [`upsert`](#upsert-fn)
 - **Rules:** [`Rule`](#rule), [`Limit`](#limit)
 - **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`partial_index`](#partial-index-fn), [`partial_unique_index`](#partial-unique-index-fn), [`Text`](#text), [`Weight`](#weight), [`Field.weight`](#field-weight), [`text_index`](#text-index-fn), [`Date`](#date), [`expiring_index`](#expiring-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
 - **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
 - **Errors:** [`Error`](#error)
 - **The live layer:** [`Live`](#live)
 - **The recorder:** [`Command`](#command), [`Reply`](#reply), [`RecorderControl`](#recordercontrol), [`Recorder`](#recorder)
-- **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`InsertManyCommand`](#insertmanycommand), [`InsertManyResult`](#insertmanyresult), [`UpdateCommand`](#updatecommand), [`FindAndUpdateCommand`](#findandupdatecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
+- **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`InsertManyCommand`](#insertmanycommand), [`InsertManyResult`](#insertmanyresult), [`UpdateCommand`](#updatecommand), [`FindAndUpdateCommand`](#findandupdatecommand), [`FindAndDeleteCommand`](#findanddeletecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
 
 ## Models
 
@@ -94,7 +95,7 @@ The derive makes the BSON mapping and these items:
 - `Item.Patch`: the changes for `.set(patch)`, without the ID and the `created` and `updated` fields.
 - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
 - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.upsert_one`, `Item.find_and_update`,
-  `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
+  `Item.find_and_delete`, `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
 
 A read ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
 A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value gives
@@ -704,6 +705,105 @@ pub fn find_part<M: Model, R: Part>(filter: Filter<M>) -> Find<M, R> from {}
 
 Starts a read of only the fields of `R`. `ItemName.find(filter)` calls this.
 
+## References
+
+<a id="loaded"></a>
+
+### `Loaded`
+
+```blood reference
+pub struct Loaded<K, R> {
+    // private fields
+}
+```
+
+The result of a load: documents by ID.
+
+<a id="loaded-get"></a>
+
+### `Loaded.get`
+
+```blood reference
+pub fn Loaded.get<K: Eq + Hash, R>(l: Loaded<K, R>, id: K) -> Option<view R> from
+```
+
+The document with this ID. `.None` if no document has it, or if you did not ask for it.
+
+<a id="loaded-len"></a>
+
+### `Loaded.len`
+
+```blood reference
+pub fn Loaded.len<K, R>(l: Loaded<K, R>) -> u64
+```
+
+The number of documents.
+
+<a id="loaded-missing"></a>
+
+### `Loaded.missing`
+
+```blood reference
+pub fn Loaded.missing<K: std.Clone, R>(l: Loaded<K, R>) -> Vec<K>
+```
+
+The IDs that no document has, such as the ID of a deleted customer. MongoDB does not check that a
+document exists when you store its ID.
+
+<a id="load-fn"></a>
+
+### `load`
+
+```blood reference
+pub fn load<M: Model + bson.Decode>(ids: [Id<M>]) -> Loaded<Id<M>, M> from {} needs
+```
+
+Gets the documents with these IDs, in one command for each 1000 different IDs.
+
+```blood
+let orders = Order.find(typeo.every()).limit(50).all()?
+let customers = typeo.load([ o.customer for o in orders ])?
+for o in orders {
+    if customers.get(o.customer) is .Some(c) { std.sys.Stdio.write_out(c.name)? }
+}
+```
+
+One ID can be in the list many times. To read only some fields, or to add a condition, see
+[`Find.load`](#find-load).
+
+<a id="load-keys-fn"></a>
+
+### `load_keys`
+
+```blood reference
+pub fn load_keys<M: Model + bson.Decode, V: bson.Encode + bson.Decode + Eq + Hash + std.Clone>(keys: [Key<M, V>]) -> Loaded<Key<M, V>, M> from {} needs
+```
+
+As [`load`](#load-fn), for a model whose ID is not a [`Id`](#id).
+
+<a id="find-load"></a>
+
+### `Find.load`
+
+```blood reference
+pub fn Find.load<M: Model, R: bson.Decode>(q: Find<M, R>, ids: [Id<M>]) -> Loaded<Id<M>, R> from {} needs
+```
+
+As [`load`](#load-fn), but only the documents that also match the filter. With a [`Part`](#part), MongoDB sends only its
+fields: `CustomerName.find(typeo.every()).load(ids)`.
+
+It fails with [`Error.Invalid`](#error) if the read has a skip or a limit.
+
+<a id="find-load-keys"></a>
+
+### `Find.load_keys`
+
+```blood reference
+pub fn Find.load_keys<M: Model, R: bson.Decode, V: bson.Encode + bson.Decode + Eq + Hash + std.Clone>(q: Find<M, R>, keys: [Key<M, V>]) -> Loaded<Key<M, V>, R> from {} needs
+```
+
+As [`Find.load`](#find-load), for a model whose ID is not a [`Id`](#id).
+
 ## Writes
 
 <a id="insert"></a>
@@ -922,6 +1022,23 @@ pub fn Update.run<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> U
 
 Checks the rules and sends the update.
 
+<a id="update-run-and-get"></a>
+
+### `Update.run_and_get`
+
+```blood reference
+pub fn Update.run_and_get<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> M from {} needs
+```
+
+As [`Update.run`](#update-run) for an `upsert_one`, but it returns the document: the one that matched, with the
+changes, or the new one. MongoDB does both as one step.
+
+```blood
+let item = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10", name: "Bolt" }).run_and_get()?
+```
+
+For an update without a new document, use [`FindAndUpdate`](#findandupdate). This fails with [`Error.Invalid`](#error).
+
 <a id="findandupdate"></a>
 
 ### `FindAndUpdate`
@@ -1059,6 +1176,51 @@ pub fn Delete.run<M: Model>(q: Delete<M>) -> u64 needs
 ```
 
 Sends the delete and returns the number of deleted documents.
+
+<a id="findanddelete"></a>
+
+### `FindAndDelete`
+
+```blood reference
+pub struct FindAndDelete<M> {
+    // private fields
+}
+```
+
+Removes one document and returns it. MongoDB does both as one step.
+
+<a id="find-and-delete-fn"></a>
+
+### `find_and_delete`
+
+```blood reference
+pub fn find_and_delete<M>(filter: Filter<M>) -> FindAndDelete<M> from {}
+```
+
+Starts a delete that returns the document. `Item.find_and_delete(filter)` calls this.
+
+<a id="findanddelete-sort"></a>
+
+### `FindAndDelete.sort`
+
+```blood reference
+pub fn FindAndDelete.sort<M>(move q: FindAndDelete<M>, order: Order<M>) -> FindAndDelete<M>
+```
+
+Selects which document goes if more than one matches: the first one in this order. The next call
+applies to documents that are equal in this one.
+
+<a id="findanddelete-run"></a>
+
+### `FindAndDelete.run`
+
+```blood reference
+pub fn FindAndDelete.run<M: Model + bson.Decode>(q: FindAndDelete<M>) -> Option<M> from {} needs
+```
+
+Deletes the document and returns it. The result is `.None` if no document matches.
+
+If it fails with [`Error.BadDocument`](#error), the document is deleted, but it did not fit the struct.
 
 <a id="upsert-fn"></a>
 
@@ -1413,6 +1575,7 @@ pub enum Command {
     InsertMany(InsertManyCommand),
     Update(UpdateCommand),
     FindAndUpdate(FindAndUpdateCommand),
+    FindAndDelete(FindAndDeleteCommand),
     Delete(DeleteCommand),
     Aggregate(AggregateCommand),
     ListIndexes(str),
@@ -1428,7 +1591,8 @@ A command that the [`Recorder`](#recorder) got.
 
 ```blood reference
 pub enum Reply {
-    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, one document or none.
+    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, `find_and_delete` and
+    /// `run_and_get`, one document or none.
     Documents(Vec<bson.Document>),
     /// For `count`, and the number of deleted documents for `delete`.
     Count(u64),
@@ -1600,10 +1764,27 @@ pub struct FindAndUpdateCommand {
     pub update: bson.Document,
     /// Return the document as it is after the change, not before.
     pub return_new: bool,
+    /// Insert a document if none matches.
+    pub upsert: bool = false,
 }
 ```
 
 An update of one document that returns the document.
+
+<a id="findanddeletecommand"></a>
+
+### `FindAndDeleteCommand`
+
+```blood reference
+pub struct FindAndDeleteCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    /// Selects the document if more than one matches.
+    pub sort: bson.Document,
+}
+```
+
+A delete of one document that returns the document.
 
 <a id="updatecounts"></a>
 
@@ -1691,6 +1872,7 @@ pub service Store {
     fn insert_many(c: InsertManyCommand) -> InsertManyResult fails { StoreError }
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
     fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError }
+    fn find_and_delete(c: FindAndDeleteCommand) -> Option<bson.Document> fails { StoreError }
     fn delete(c: DeleteCommand) -> u64 fails { StoreError }
     fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
     /// The definitions of the indexes. The list is empty if the collection does not exist.

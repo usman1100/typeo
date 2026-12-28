@@ -305,13 +305,24 @@ priv fn function(name: str, params: Vec<std.meta.ParamSig>, return_type: std.met
 /// Refuses rules and indexes in the structs that a model contains, at any depth. typeo applies them
 /// only to the fields of the model, so it must not accept them and do nothing.
 priv fn check_contained(s: std.meta.Schema) fails { std.meta.Refused } {
-    for i in 0..s.defs.len() {
-        if i == s.target.id { continue }
-        let .Struct { fields, .. } = s.defs[i].shape else { continue }
-        for f in fields {
+    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { return }
+    let seen: Vec<u64> = [s.target.id]
+    let next = [ f.ty for f in fields ]
+    loop {
+        let ty = next.pop() ?? return
+        let .Named { def, args } = std.meta.ty_node(s, ty) else { continue }
+        let info = std.meta.def_info(s, def)
+        // An ID names a model, but the document does not contain that model.
+        if info.path == "typeo.Id" || info.path == "typeo.Key" { continue }
+        for a in args { next.push(a) }
+        if seen.contains(def.id) { continue }
+        seen.push(def.id)
+        let .Struct { fields: inner, .. } = info.shape else { continue }
+        for f in inner {
+            next.push(f.ty)
             for key in FIELD_RULES {
                 if std.meta.has_attr(f.attrs, key)? {
-                    fail refuse("", "`${key}` on `${s.defs[i].name}.${f.name}` has no effect in a nested struct: use a refined type or `typeo.index`")
+                    fail refuse("", "`${key}` on `${info.name}.${f.name}` has no effect in a nested struct: use a refined type or `typeo.index`")
                 }
             }
         }
@@ -406,6 +417,9 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let insert_many_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.InsertMany")?, args: [model] })
     let find_and_update_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.FindAndUpdate")?, args: [model, patch_ty] })
     let insert_many = std.meta.declared_use(s, "typeo.insert_many")?
+    let find_and_delete_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.FindAndDelete")?, args: [model] })
+    let find_and_delete = std.meta.declared_use(s, "typeo.find_and_delete")?
+    let find_and_delete_body: std.meta.Expr = quote { $find_and_delete::<$model>($filter) }
     let upsert = std.meta.declared_use(s, "typeo.upsert")?
     let find_and_update = std.meta.declared_use(s, "typeo.find_and_update")?
     let new = std.meta.param(mut b, 1u32)
@@ -444,6 +458,7 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
         function("${owner}.update_many", by_filter, update_ty, update_many),
         function("${owner}.upsert_one", by_both, update_ty, upsert_body),
         function("${owner}.find_and_update", by_filter, find_and_update_ty, find_and_update_body),
+        function("${owner}.find_and_delete", by_filter, find_and_delete_ty, find_and_delete_body),
         function("${owner}.delete_one", by_filter, delete_ty, delete_one),
         function("${owner}.delete_many", by_filter, delete_ty, delete_many),
         .Impl {

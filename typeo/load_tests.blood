@@ -1,0 +1,97 @@
+/// References between models, and the writes that return a document, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "buyers")
+struct Buyer {
+    @typeo.Model(id)
+    id: typeo.Id<Buyer>,
+    name: str,
+    town: Option<str>,
+}
+
+@derive(typeo.Part, Eq, Show)
+struct BuyerName {
+    @typeo.Model(id)
+    id: typeo.Id<Buyer>,
+    name: str,
+}
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "bills")
+struct Bill {
+    @typeo.Model(id)
+    id: typeo.Id<Bill>,
+    buyer: typeo.Id<Buyer>,
+    land: typeo.Key<Country, str>,
+}
+
+priv fn number(n: u64) -> bson.ObjectId fails { bson.Error } { bson.ObjectId.parse("65f0c1a2b3c4d5e6f7${100_000 + n}")? }
+
+test "a load asks one time for each ID, and tells which are missing" {
+    provide { typeo.Recorder } {
+        let (a, b): (typeo.Id<Buyer>, typeo.Id<Buyer>) = (typeo.Id.from_raw(number(1)?), typeo.Id.from_raw(number(2)?))
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", a).with("name", "Ann")]))
+        let land: typeo.Key<Country, str> = typeo.Key.of("PK")
+        let bills = [Bill { id: typeo.Id.from_raw(number(9)?), buyer: x, land: land.clone() } for x in [a, b, a]]
+        let buyers = typeo.load([ x.buyer for x in bills ])?
+        assert buyers.len() == 1 && buyers.missing() == [b]
+        assert buyers.get(a) is .Some(x) && x.name == "Ann"
+        assert buyers.get(b) is .None
+        let sent = typeo.RecorderControl.sent()
+        assert sent.len() == 1
+        assert sent[0] is .Find(c) && c.collection == "buyers" && c.limit == 2
+        assert sent[0] is .Find(c) && c.filter == bson.doc().with("_id", bson.doc().with(r"$in", bson.array([a, b])))
+    }
+}
+
+test "a load of nothing sends nothing, and a large one uses pages" {
+    provide { typeo.Recorder } {
+        let none: Vec<typeo.Id<Buyer>> = []
+        assert typeo.load(none)?.len() == 0 && typeo.RecorderControl.sent().is_empty()
+        let many: Vec<typeo.Id<Buyer>> = [typeo.Id.from_raw(number(i)?) for i in 0..1001]
+        for _i in 0..2 { typeo.RecorderControl.reply(.Documents([])) }
+        let f = Buyer.fields()
+        assert BuyerName.find(f.town.eq("Lahore")).load(many)?.missing().len() == 1001
+        let sent = typeo.RecorderControl.sent()
+        assert sent.len() == 2 && sent[1] is .Find(c) && c.limit == 1 && c.projection.to_json() == r#"{"_id":1,"name":1}"#
+        assert sent[1] is .Find(c) && c.filter.to_json().starts_with(r#"{"$and":[{"town":{"$eq":"Lahore"}},{"_id":{"$in":["#)
+        assert (try Buyer.find(typeo.every()).limit(1).load(many)) is .Err(.Invalid { .. })
+        assert (try Buyer.find(typeo.every()).skip(1).load(many)) is .Err(.Invalid { .. })
+    }
+}
+
+test "a load with other kinds of IDs" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", "PK").with("name", "Pakistan")]))
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", 5i32).with("name", "Pakistan")]))
+        let pk: typeo.Key<Country, str> = typeo.Key.of("PK")
+        assert typeo.load_keys([pk.clone()])?.get(pk) is .Some(c) && c.name == "Pakistan"
+        assert (try typeo.load_keys([pk])) is .Err(.BadDocument { path, .. }) && path == "_id"
+    }
+}
+
+test "find_and_delete returns the document" {
+    provide { typeo.Recorder } {
+        let f = Buyer.fields()
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", number(1)?).with("name", "Ann")]))
+        typeo.RecorderControl.reply(.Documents([]))
+        assert Buyer.find_and_delete(f.town.eq("Lahore")).sort(f.name.desc()).run()? is .Some(b) && b.name == "Ann"
+        assert Buyer.find_and_delete(typeo.every()).run()? is .None
+        assert typeo.RecorderControl.sent()[0] is .FindAndDelete(c) && c.sort.to_json() == r#"{"name":-1}"# && c.filter == f.town.eq("Lahore").document()
+    }
+}
+
+test "an upsert can return the document" {
+    provide { typeo.Recorder } {
+        let f = Buyer.fields()
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", number(1)?).with("name", "Ann")]))
+        typeo.RecorderControl.reply(.Documents([]))
+        let q = Buyer.upsert_one(f.name.eq("Ann"), .{ name: "Ann" })
+        assert q.run_and_get()?.name == "Ann"
+        assert typeo.RecorderControl.sent()[0] is .FindAndUpdate(c) && c.upsert && c.return_new && c.update.contains(r"$setOnInsert")
+        assert (try q.run_and_get()) is .Err(.Store { .. })
+        assert (try Buyer.update_one(f.name.eq("Ann")).set(.{ name: .Set("b") }).run_and_get()) is .Err(.Invalid { .. })
+        assert typeo.RecorderControl.sent().len() == 2
+    }
+}

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 (2026-12-28)
+
+- `typeo.load` and `typeo.load_keys`: the documents of many references in one command. See [References](docs/references.md).
+- `.load(ids)` on a read, for some fields or with a filter.
+- `find_and_delete`: deletes a document and returns it.
+- `.run_and_get()` on an `upsert_one`: finds the document or makes it, and returns it.
+- Fixed: a model with an ID of a different model did not compile if that model had a rule or an index.
+
+Changes that can stop your build:
+
+- `typeo.Store` has the new operation `find_and_delete`, and `FindAndUpdateCommand` has the new field `upsert`. This is important
+  only if you wrote your own layer.
+
 ## 0.4.0 (2026-12-28)
 
 - `typeo.partial_index` and `typeo.partial_unique_index`: indexes of only the documents that a filter selects.

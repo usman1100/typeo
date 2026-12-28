@@ -84,6 +84,8 @@ let to_url = from_url.to_hex()
 The ID can have a different type, such as `i64` or `str`. Then you must give the value in each insert, as
 `Customer` does. An ID cannot be optional, and an update cannot change it.
 
+To store the ID of a different model in a field, see [References](references.md).
+
 ## Fields that can be left out
 
 | Field | In an insert | If a stored document does not have it |
