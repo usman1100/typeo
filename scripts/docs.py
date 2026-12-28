@@ -6,6 +6,8 @@
   script only compiles the project.
 - All other `blood` blocks go into one package. Declarations stay as they are. Statements go into a
   function that has the names of the guides, such as `f`. The tests of the blocks run too.
+- The packages come from a temporary Git repository with the working files and the tag of this version,
+  so this also checks that a user can install typeo.
 - A block with `error="text"` must stop the build with this text.
 """
 import json
@@ -19,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+PAGES = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
 BLOCK = re.compile(r"^```(\w*) ?([^\n]*)\n(.*?)^```$", re.S | re.M)
 DECLARATION = re.compile(r"(///|@|pub |priv |fn |struct |enum |type |test )")
 WRAPPER = """
@@ -29,6 +31,7 @@ fn {name}(client: mongo.Client) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }}
     return
 }}
 """
+URL = "https://github.com/usman1100/typeo"
 failures = []
 
 
@@ -38,12 +41,31 @@ def fail(text):
 
 
 def blood(work, *args):
-    return subprocess.run(["blood", *args], cwd=work, capture_output=True, text=True)
+    env = os.environ | {"BLOOD_PKG_ALLOW_LOCAL": "1"}
+    return subprocess.run(["blood", *args], cwd=work, capture_output=True, text=True, env=env)
 
 
-def copy_packages(work):
-    for name in ("typeo", "typeo_mongo"):
-        shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns("*_tests.blood"))
+def make_repository(folder):
+    """Makes the Git repository that the pages install from. Returns the tag of this version."""
+    versions = {re.search(r'version: "([^"]+)"', (ROOT / name / "package.blood").read_text())[1] for name in ("typeo", "typeo_mongo")}
+    if len(versions) != 1:
+        sys.exit(f"typeo and typeo_mongo have different versions: {versions}")
+    for name in ("typeo", "typeo_mongo", "examples"):
+        shutil.copytree(ROOT / name, folder / name, ignore=shutil.ignore_patterns(".blood"))
+    for name in ("workspace.blood", "package.lock"):
+        shutil.copy(ROOT / name, folder)
+    tag = f"v{versions.pop()}"
+    user = ["-c", "user.name=docs", "-c", "user.email=docs@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    for step in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "docs"], ["tag", tag]):
+        subprocess.run(["git", *user, *step], cwd=folder, check=True)
+    return tag
+
+
+def installed(text):
+    """Points the `typeo` dependencies of a package at the temporary repository."""
+    if set(re.findall(rf'"{URL}", tag: "([^"]+)"', text)) != {TAG}:
+        fail(f"a package in the documentation does not install typeo {TAG}")
+    return text.replace(URL, f"file://{REPOSITORY}")
 
 
 def project(page, files):
@@ -51,11 +73,10 @@ def project(page, files):
     url = os.environ.get("MONGO_URL")
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        copy_packages(work)
         expected = files.pop("output")
         for name, text in files.items():
             (work / name).parent.mkdir(exist_ok=True)
-            (work / name).write_text(text)
+            (work / name).write_text(installed(text) if name.endswith("package.blood") else text)
         steps = [("pkg", "lock"), ("check",)]
         if any(name.endswith("_tests.blood") for name in files):
             steps.append(("test", "shop"))
@@ -75,11 +96,10 @@ def snippets(blocks):
     tutorial = dict((i.removeprefix("file="), text) for p, _, i, text in blocks if p.name == "tutorial.md" and i.startswith("file="))
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        copy_packages(work)
         (work / "shop").mkdir()
         (work / "workspace.blood").write_text(tutorial["workspace.blood"])
         package = tutorial["shop/package.blood"].replace('    entry: "shop.main"\n', "")
-        (work / "shop/package.blood").write_text(package)
+        (work / "shop/package.blood").write_text(installed(package))
         (work / "shop/sell.blood").write_text(tutorial["shop/stock.blood"])
         wrong, count = {}, 0
         for page, line, info, text in blocks:
@@ -147,6 +167,9 @@ for page in PAGES:
         if m.group(1) == "blood" or m.group(2) == "file=output":
             blocks.append((page, text[: m.start()].count("\n") + 1, m.group(2), m.group(3)))
 links()
+temporary = tempfile.TemporaryDirectory()
+REPOSITORY = Path(temporary.name).resolve()
+TAG = make_repository(REPOSITORY)
 with ThreadPoolExecutor() as pool:
     parts = [pool.submit(snippets, blocks)]
     for page in PAGES:

@@ -6,11 +6,11 @@ or an operator that does not fit the field stops the build, not the request.
 > **Use typeo with test data only.** Blood and the driver are before version 1.0, and Blood's TLS has
 > no security audit. MongoDB Atlas needs TLS.
 
-typeo needs Blood 0.0.25. It is tested with MongoDB 7.
+typeo needs Blood 0.0.25. It is tested with MongoDB 7 and 8.
 
 ## Start
 
-Make a folder with this layout. Copy `typeo` and `typeo_mongo` from this repository.
+Make a folder with this layout.
 
 ```text
 my_app/
@@ -18,8 +18,6 @@ my_app/
   shop/
     package.blood
     main.blood
-  typeo/
-  typeo_mongo/
 ```
 
 `workspace.blood`. The grants let the driver read certificates and use the network.
@@ -27,7 +25,7 @@ my_app/
 ```blood file=workspace.blood
 Workspace {
     toolchain: "0.0.25"
-    members: ["shop", "typeo", "typeo_mongo"]
+    members: ["shop"]
     grants: [
         Grant { via: ["mongo", "tls"], caps: [.Fs] }
         Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }
@@ -48,8 +46,12 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", caps: [] }
-        Dep { name: "typeo.mongo", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.1.0", path: "typeo" }, caps: [] }
+        Dep {
+            name: "typeo.mongo"
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.1.0", path: "typeo_mongo" }
+            caps: [.Clock, .Fs, .Net, .Random]
+        }
     ]
 }
 ```
@@ -154,10 +156,6 @@ let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stoc
 
 ## Work on typeo
 
-```sh
-blood check && blood lint && blood test --skip-tag live
-python3 build_errors/run.py             # wrong programs must not compile
-python3 scripts/docs.py                 # the code and the links in the documentation
-scripts/live.sh                         # the live tests and the documentation, on MongoDB in Docker
-python3 scripts/reference.py            # write docs/reference.md again, after a change of a comment
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+typeo has the [MIT license](LICENSE).
