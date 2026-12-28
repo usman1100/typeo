@@ -44,7 +44,7 @@ test "insert stores the defaults and returns the document" {
 test "insert keeps the values and the ID that the user gives" {
     provide { typeo.Recorder } {
         typeo.RecorderControl.reply(.Inserted)
-        let id: typeo.Id<Part> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let id: typeo.Id<Part> = typeo.Id.of(bson.ObjectId.ZERO)
         let made = Part.insert(.{ id: .Some(id), sku: "B-10", stock: 5, shelf: .Some(0), tags: .Some(["a", "b"]), note: .Some("old") }).run()?
         assert made == Part { id, sku: "B-10", stock: 5, shelf: Stock(0), tags: ["a", "b"], note: .Some("old") }
     }
@@ -79,7 +79,7 @@ test "update writes only the operators and the fields that it needs" {
     provide { typeo.Recorder } {
         for _i in 0..2 { typeo.RecorderControl.reply(counts(1)) }
         let f = Part.fields()
-        let id: typeo.Id<Part> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let id: typeo.Id<Part> = typeo.Id.of(bson.ObjectId.ZERO)
         let sale = Part.update_one(f.id.eq(id).and(f.stock.gte(2))).inc(f.stock, -2).run()?
         assert sale.matched == 1
         Part.update_many(f.stock.lt(1)).set(.{ sku: .Set("C-1"), shelf: .Set(3), note: .Clear }).inc(f.stock, 1).run()?
@@ -100,7 +100,7 @@ test "array changes use their own operators, one for each field" {
         Part.update_one(all).add_to_set(tags, "a").run()?
         Part.update_one(all).pull(tags, "a").run()?
         let updates = [if c is .Update(u) { u.update.to_json() } else { "" } for c in typeo.RecorderControl.sent()]
-        assert updates == [r#"{"$push":{"tags":"a"}}"#, r#"{"$addToSet":{"tags":"a"}}"#, r#"{"$pull":{"tags":{"$eq":"a"}}}"#]
+        assert updates == [r#"{"$push":{"tags":{"$each":["a"]}}}"#, r#"{"$addToSet":{"tags":{"$each":["a"]}}}"#, r#"{"$pull":{"tags":{"$eq":"a"}}}"#]
         assert (try Part.update_one(all).push(tags, "a").pull(tags, "b").run()) is .Err(.Invalid { field, .. }) && field == "tags"
         assert typeo.RecorderControl.sent().len() == 3
     }
@@ -180,7 +180,7 @@ test "the recorder makes more than 255 different IDs" {
 test "find_and_update sends its sort and returns a document or none" {
     provide { typeo.Recorder } {
         let f = Part.fields()
-        let part = Part { id: typeo.Id.from_raw(bson.ObjectId.ZERO), sku: "B-10", note: .None }
+        let part = Part { id: typeo.Id.of(bson.ObjectId.ZERO), sku: "B-10", note: .None }
         typeo.RecorderControl.reply(.Documents([bson.to_document(part)?]))
         typeo.RecorderControl.reply(.Documents([]))
         typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", bson.ObjectId.ZERO)]))

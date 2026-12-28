@@ -38,7 +38,7 @@ test "decode reverses encode" (seed: u64, mut random: std.Tape) {
     for i in 0u64..12 { raw[i] = random.pick(256).to_u8() }
     let names = ["", "Bolt", "żółć", r"$set", "a.b"]
     let item = Item {
-        id: typeo.Id.from_raw(bson.ObjectId.from_bytes(raw)),
+        id: typeo.Id.of(bson.ObjectId.from_bytes(raw)),
         name: names[random.pick(5)].clone(),
         grade: if random.pick(2) == 0 { .New } else { .Used },
         stock: random.pick(std.u32.MAX.to_u64()).to_i64() - 2_000_000_000,

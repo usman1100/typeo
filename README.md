@@ -46,10 +46,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.9.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.9.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -172,7 +172,7 @@ let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stoc
 - Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [totals](docs/totals.md), [references](docs/references.md), [indexes](docs/indexes.md),
   [change a model](docs/change-a-model.md), [transactions](docs/transactions.md), [errors](docs/errors.md),
   [tests](docs/tests.md), [raw BSON](docs/raw.md).
-- [Reference](docs/reference.md), [how it works](docs/how-it-works.md), [speed](docs/speed.md) and [limits](docs/limits.md).
+- [Reference](docs/reference.md), [how it works](docs/how-it-works.md), [speed](docs/speed.md), [security](docs/security.md), [upgrade](docs/upgrade.md) and [limits](docs/limits.md).
 - Examples: [a stock program](examples/stock) and [an order service over HTTP](examples/orders).
 
 ## Work on typeo

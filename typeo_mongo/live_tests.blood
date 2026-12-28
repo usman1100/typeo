@@ -461,7 +461,7 @@ test "live: an upsert inserts a full document, or changes the one that matches" 
             let bolt = f.sku.eq("B-10")
             let add = Item.upsert_one(bolt, .{ sku: "B-10", note: .Some("new") }).inc(f.stock, 5).push(f.tags, "x")
             assert add.run()? == typeo.UpdateCounts { matched: 0, modified: 0, inserted: 1 }
-            let first = Item.find(bolt).first()?.unwrap_or(Item { id: typeo.Id.from_raw(bson.ObjectId.ZERO), sku: "", note: .None })
+            let first = Item.find(bolt).first()?.unwrap_or(Item { id: typeo.Id.of(bson.ObjectId.ZERO), sku: "", note: .None })
             assert first.stock == 5 && first.tags == ["x"] && first.note == .Some("new")
             assert add.run()? == typeo.UpdateCounts { matched: 1, modified: 1 }
             assert Item.find(bolt.and(f.stock.eq(10)).and(f.id.eq(first.id))).count()? == 1
@@ -929,6 +929,62 @@ test "live: a transaction stores all changes or none, and starts again after a c
                 assert stopped == if own { "own 3" } else { "stock" }
             }
             assert Item.find(typeo.every()).count()? == 2
+        }
+    }
+}
+
+@derive(typeo.Model)
+@typeo.Model(collection: "notes")
+struct Note {
+    @typeo.Model(id)
+    id: typeo.Id<Note>,
+    any: bson.Value,
+    parts: Vec<bson.Document> = [],
+    @typeo.Model(created)
+    at: bson.DateTime,
+}
+
+@derive(typeo.Nested, Copy)
+struct NoteDay { day: bson.DateTime, notes: i64 }
+
+priv fn parts_of(id: typeo.Id<Note>) -> Vec<bson.Document> from {} needs { typeo.Store } fails { typeo.Error } {
+    let f = Note.fields()
+    if Note.find(f.id.eq(id)).first()? is .Some(n) { n.parts.clone() } else { [] }
+}
+
+@tag("live")
+test "live: a value is never an instruction for MongoDB" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_values")?
+        defer client.close()
+        provide { typeo.mongo.Live(client.database("typeo_values")) } {
+            let (f, t) = (Note.fields(), NoteDay.fields())
+            let kept = bson.doc().with("text", "kept")
+            let note = Note.insert(.{ any: bson.value("secret"), parts: .Some([kept.clone()]) }).run()?
+            let mine = f.id.eq(note.id)
+            let trick = bson.doc().with(r"$each", bson.array([bson.doc()])).with(r"$slice", 0i32)
+
+            // MongoDB stores or refuses the document. It must not empty the list.
+            let wrong: Vec<str> = []
+            let hidden = bson.doc().with("text", "x")
+            let _ = try Note.update_one(mine).push(f.parts, trick).run()
+            if !parts_of(note.id)?.contains(kept) { wrong.push("push") }
+            let _ = try Note.update_one(mine).add_to_set(f.parts, bson.doc().with(r"$each", bson.array([hidden.clone()]))).run()
+            if parts_of(note.id)?.contains(hidden) { wrong.push("add_to_set") }
+            let _ = try Note.update_one(mine).pull(f.parts, bson.doc().with("text", bson.doc().with(r"$exists", true))).run()
+            let _ = try Note.update_one(mine).pull(f.parts, bson.doc()).run()
+            if !wrong.contains("push") && !parts_of(note.id)?.contains(kept) { wrong.push("pull") }
+
+            // A pattern in a value finds only the same pattern, or MongoDB refuses it.
+            let pattern: bson.Value = .Regex(bson.Regex.new(".*", ""))
+            if (try Note.find(f.any.eq(pattern)).count()) is .Ok(n) && n != 0 { wrong.push("eq") }
+            if (try Note.find(f.any.ne(pattern)).count()) is .Ok(n) && n != 1 { wrong.push("ne") }
+            if (try Note.find(f.any.one_of([pattern.clone()])).count()) is .Ok(n) && n != 0 { wrong.push("one_of") }
+
+            // The name of a time zone is not a field.
+            let zoned = try Note.find(typeo.every()).group([t.day.key_date(f.at, .Day, r"$any"), t.notes.count()]).all()
+            if !(zoned is .Err(.Store { message, .. }) && !message.contains("secret")) { wrong.push("time zone") }
+            if !wrong.is_empty() { fail typeo.Error.Store { message: std.text.join(wrong, ", ") } }
         }
     }
 }

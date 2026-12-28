@@ -45,9 +45,9 @@ test "an upsert without steps inserts the full document" {
 test "a field that a step changes is not in the insert part" {
     provide { typeo.Recorder } {
         let f = Shop.fields()
-        let id: typeo.Id<Shop> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let id: typeo.Id<Shop> = typeo.Id.of(bson.ObjectId.ZERO)
         let u = Shop.upsert_one(f.id.eq(id), .{ name: "a", note: .Some("n") }).set(.{ name: .Set("b"), note: .Clear }).inc(f.stock, 2).push(f.tags, "x")
-        assert sent_update(u)? == r#"{"$set":{"name":"b"},"$unset":{"note":""},"$inc":{"stock":2},"$push":{"tags":"x"},"$setOnInsert":{"_id":{"$oid":"000000000000000000000000"},"shelf":0}}"#
+        assert sent_update(u)? == r#"{"$set":{"name":"b"},"$unset":{"note":""},"$inc":{"stock":2},"$push":{"tags":{"$each":["x"]}},"$setOnInsert":{"_id":{"$oid":"000000000000000000000000"},"shelf":0}}"#
     }
 }
 
@@ -65,7 +65,7 @@ test "an upsert that could store a different document is not sent" {
     provide { typeo.Recorder } {
         let (f, p) = (Shop.fields(), Place.fields())
         let a = f.name.eq("a")
-        let id: typeo.Id<Shop> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let id: typeo.Id<Shop> = typeo.Id.of(bson.ObjectId.ZERO)
         let other: typeo.Id<Shop> = typeo.Id.parse("65f0c1a2b3c4d5e6f7a8b9c0")?
         // The new value must be neutral for a step that adds to it.
         assert wrong_field(Shop.upsert_one(a, .{ name: "a", stock: 5 }).inc(f.stock, 1)) == "stock"

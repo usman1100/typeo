@@ -20,6 +20,8 @@
 
 - [Reference](reference.md): each public type and function.
 - [How it works](how-it-works.md): the generated code and the driver boundary.
+- [Security](security.md): what typeo protects, and what you must do.
+- [Upgrade](upgrade.md): what stays the same, and the changes in each version.
 - [Speed](speed.md): typeo compared with the plain driver.
 - [Limits](limits.md): what typeo does not do. Read it before you select typeo.
 

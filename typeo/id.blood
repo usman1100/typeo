@@ -29,8 +29,8 @@ impl<M, V: bson.Decode> bson.Decode for Key<M, V> {
 
 impl<M, V: Ordered> Ordered for Key<M, V> {}
 
-/// Makes a typed ID from an `ObjectId`. Nothing checks that a document has this ID.
-pub fn Id.from_raw<M>(raw: bson.ObjectId) -> Id<M> { Id { raw } }
+/// Makes a typed ID from an `ObjectId`, as [[Key.of]]. Nothing checks that a document has this ID.
+pub fn Id.of<M>(raw: bson.ObjectId) -> Id<M> { Id { raw } }
 
 /// Reads 24 hex digits, such as an ID from a URL.
 pub fn Id.parse<M>(text: str) -> Id<M> fails { bson.Error } { Id { raw: bson.ObjectId.parse(text)? } }

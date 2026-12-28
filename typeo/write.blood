@@ -198,17 +198,21 @@ pub fn Update.inc<M, P, V: bson.Encode + Number>(move u: Update<M, P>, field: Fi
     u
 }
 
+/// `$$each` keeps an item that is a document a value: without it, MongoDB reads a key such as `$$slice` in
+/// the item as an instruction.
+priv fn one_item<E: bson.Encode>(item: E) -> bson.Document from {} { bson.doc().with(r"$each", bson.array([bson.value(item)])) }
+
 /// Adds `item` to the end of an array.
 pub fn Update.push<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P> {
     u.claim(field.path)
-    u.pushes.insert(field.path, item)
+    u.pushes.insert(field.path, one_item(item))
     u
 }
 
 /// Adds `item` to an array that does not have it.
 pub fn Update.add_to_set<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P> {
     u.claim(field.path)
-    u.adds.insert(field.path, item)
+    u.adds.insert(field.path, one_item(item))
     u
 }
 

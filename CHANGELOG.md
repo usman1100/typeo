@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (2026-12-28)
+
+This is the last version before 1.0. From now on, a new version does not break your program. See [Upgrade](docs/upgrade.md) for the exact
+promise.
+
+- Security: `.push()` and `.add_to_set()` store a document that has a key such as `$each` or `$slice`, or MongoDB refuses it. Before, MongoDB
+  read the key as an instruction, and could remove elements of the list. This was possible only for a list of `bson.Document` or `bson.Value`.
+- Security: `.one_of()` does not read a pattern in a `bson.Value` as a search, and `.key_date()` does not read a time zone such as `$name`
+  as a field.
+- New guides: [Security](docs/security.md) and [Upgrade](docs/upgrade.md).
+
+Changes that can stop your build:
+
+- `typeo.Id.from_raw(x)` is now `typeo.Id.of(x)`.
+
 ## 0.7.0 (2026-12-28)
 
 - `typeo.mongo.transaction(client, "shop") { db => .. }`: commits, starts again after a conflict, and repeats a commit that lost its
