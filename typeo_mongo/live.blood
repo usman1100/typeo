@@ -74,8 +74,10 @@ priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Rand
 
 priv fn store_error(e: mongo.Error) -> typeo.StoreError {
     if e.is_duplicate_key() { return .Duplicate { index: index_name("$e") } }
-    if e.is_outcome_unknown() { return .OutcomeUnknown }
-    .Failed { message: "$e" }
+    // This goes before the unknown outcome: a stopped transaction stored nothing.
+    let restart_transaction = e.has_label("TransientTransactionError")
+    if !restart_transaction && e.is_outcome_unknown() { return .OutcomeUnknown }
+    .Failed { message: "$e", code: e.code(), restart_transaction }
 }
 
 /// The index in a message such as `.. collection: shop.items index: sku_1 dup key: { sku: "B-10" }`.

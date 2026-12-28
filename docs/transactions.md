@@ -67,5 +67,22 @@ fn commit_surely(session: mongo.Session) needs { mongo.Io } fails { mongo.Error 
 }
 ```
 
-If two transactions change the same document, MongoDB stops one of them. typeo gives `Store { message }` for it. Nothing was
-stored, so you can start that transaction again from `begin`, with new reads.
+## If two transactions change the same document
+
+MongoDB stops one of them, and typeo gives `Store` with `restart_transaction: true`. Nothing was stored. Start that
+transaction again from `begin`, with new reads:
+
+```blood
+fn move_stock_again(client: mongo.Client, from_id: typeo.Id<Item>, to_id: typeo.Id<Item>, pieces: i64) -> bool needs { mongo.Io } fails { mongo.Error, typeo.Error, typeo.StoreError } {
+    let tries: u64 = 0
+    loop {
+        try { return move_stock(client, from_id, to_id, pieces)? } catch {
+            typeo.Error.Store { restart_transaction: true, .. } if tries < 5 => tries += 1,
+            _ => ?,
+        }
+    }
+}
+```
+
+`move_stock` makes a new session each time, and does nothing outside the database. Do not send an email or change a
+variable in such a function: it can run more than one time.

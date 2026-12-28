@@ -7,7 +7,8 @@ pub enum StoreError {
     Duplicate { index: str },
     /// The write possibly happened.
     OutcomeUnknown,
-    Failed { message: str },
+    /// The fields are the same as in [[Error.Store]].
+    Failed { message: str, code: Option<i32> = .None, restart_transaction: bool = false },
 }
 
 /// A read.
@@ -80,6 +81,9 @@ pub struct IndexCommand {
 }
 
 /// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
+///
+/// Use `typeo.mongo.Live` or [[Recorder]]. You can write your own layer, but a version before 1.0 can
+/// add operations and command fields, and your layer then does not compile until you add them.
 pub service Store {
     /// Makes an ID. This does not use the network.
     fn new_id() -> bson.ObjectId
