@@ -61,8 +61,14 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
 
     fn find_and_update(c: typeo.FindAndUpdateCommand) -> Option<bson.Document> fails { typeo.StoreError } {
         let items = db.collection(c.collection)
-        let options = mongo.FindAndModifyOptions { sort: c.sort.clone(), return_new: c.return_new }
+        let options = mongo.FindAndModifyOptions { sort: c.sort.clone(), return_new: c.return_new, upsert: c.upsert }
         try { items.find_one_and_update<bson.Document, bson.Document>(c.filter, c.update, options)? } catch { e => fail store_error(e) }
+    }
+
+    fn find_and_delete(c: typeo.FindAndDeleteCommand) -> Option<bson.Document> fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        let options = mongo.FindAndModifyOptions { sort: c.sort.clone() }
+        try { items.find_one_and_delete<bson.Document>(c.filter, options)? } catch { e => fail store_error(e) }
     }
 
     fn delete(c: typeo.DeleteCommand) -> u64 fails { typeo.StoreError } {

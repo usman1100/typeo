@@ -769,3 +769,56 @@ test "live: partial and text indexes, search, and parts of nested structs" {
         }
     }
 }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "stops")
+struct Stop {
+    @typeo.Model(id)
+    id: typeo.Id<Stop>,
+    item: typeo.Id<Item>,
+    country: typeo.Key<Country, str>,
+}
+
+@tag("live")
+test "live: load finds the documents of many references" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_load")?
+        defer client.close()
+        let db = client.database("typeo_load")
+        provide { typeo.mongo.Live(db) } {
+            let items = Item.insert_many([Item.New { sku: "P-$i", stock: i } for i in 0..1200i64]).run()?
+            Country.insert(.{ code: "PK", language: "urdu", capital: Place { city: "Islamabad", zip: .None } }).run()?
+            let codes = ["PK", "XX"]
+            Stop.insert_many([Stop.New { item: items[i].id, country: typeo.Key.of(codes[i % 2].clone()) } for i in 0..1200]).run()?
+            Item.delete_one(Item.fields().id.eq(items[7].id)).run()?
+
+            let stops = Stop.find(typeo.every()).limit(5000).all()?
+            let loaded = typeo.load([ s.item for s in stops ])?
+            assert loaded.len() == 1199 && loaded.missing() == [items[7].id]
+            for s in stops { assert loaded.get(s.item) is .Some(i) && i.id == s.item || s.item == items[7].id }
+            let countries = typeo.load_keys([ s.country.clone() for s in stops ])?
+            assert countries.len() == 1 && countries.missing() == [typeo.Key.of("XX")]
+            let stock = ItemStock.find(Item.fields().stock.gte(1000)).load([ s.item for s in stops ])?
+            assert stock.len() == 200 && stock.get(items[1100].id) is .Some(i) && i.stock == 1100
+        }
+    }
+}
+
+@tag("live")
+test "live: a delete and an upsert return the document" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_return")?
+        defer client.close()
+        let db = client.database("typeo_return")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let first = Item.upsert_one(f.sku.eq("A"), .{ sku: "A" }).inc(f.stock, 2).run_and_get()?
+            let second = Item.upsert_one(f.sku.eq("A"), .{ sku: "A" }).inc(f.stock, 2).run_and_get()?
+            assert first.stock == 2 && second == Item { id: first.id, sku: "A", stock: 4, note: .None }
+            Item.insert(.{ sku: "B", stock: 9 }).run()?
+            assert Item.find_and_delete(typeo.every()).sort(f.stock.desc()).run()? is .Some(i) && i.sku == "B"
+            assert Item.find(typeo.every()).all()? == [second]
+            assert Item.find_and_delete(f.sku.eq("B")).run()? is .None
+        }
+    }
+}

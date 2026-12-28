@@ -30,7 +30,8 @@ test "low stock is sorted by name" {
 | `insert_many` | `.Inserted`, or `.InsertedSome { stored, failure }` if it stops |
 | `update_one`, `update_many` | `.Updated(typeo.UpdateCounts { matched, modified })` |
 | `upsert_one` | The same, with `inserted: 1` if it inserts |
-| `find_and_update` | `.Documents([..])` with one document, or none |
+| `find_and_update`, `find_and_delete`, `run_and_get` | `.Documents([..])` with one document, or none |
+| `load`, `load_keys` | `.Documents([..])` for each 1,000 different IDs. No command for an empty list |
 | `sync_indexes` | `.Documents([..])` for each collection, and `.IndexCreated` for each new index |
 | each command | `.Failure(e)`, to test an error |
 

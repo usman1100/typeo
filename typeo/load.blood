@@ -1,0 +1,80 @@
+/// Documents that other documents refer to.
+namespace typeo
+
+/// The most IDs in one command.
+priv const LOAD_PAGE: u64 = 1000
+
+/// The result of a load: documents by ID.
+pub struct Loaded<K, R> {
+    priv documents: Map<K, R>,
+    priv missing: Vec<K>,
+}
+
+/// The document with this ID. `.None` if no document has it, or if you did not ask for it.
+pub fn Loaded.get<K: Eq + Hash, R>(l: Loaded<K, R>, id: K) -> Option<view R> from { l } { l.documents.get_view(id) }
+
+/// The number of documents.
+pub fn Loaded.len<K, R>(l: Loaded<K, R>) -> u64 { l.documents.len() }
+
+/// The IDs that no document has, such as the ID of a deleted customer. MongoDB does not check that a
+/// document exists when you store its ID.
+pub fn Loaded.missing<K: std.Clone, R>(l: Loaded<K, R>) -> Vec<K> { l.missing.clone() }
+
+/// Gets the documents with these IDs, in one command for each 1000 different IDs.
+///
+/// ```blood
+/// let orders = Order.find(typeo.every()).limit(50).all()?
+/// let customers = typeo.load([ o.customer for o in orders ])?
+/// for o in orders {
+///     if customers.get(o.customer) is .Some(c) { std.sys.Stdio.write_out(c.name)? }
+/// }
+/// ```
+///
+/// One ID can be in the list many times. To read only some fields, or to add a condition, see
+/// [[Find.load]].
+pub fn load<M: Model + bson.Decode>(ids: [Id<M>]) -> Loaded<Id<M>, M> from {} needs { Store } fails { Error } { find<M>(every()).load(ids)? }
+
+/// As [[load]], for a model whose ID is not a [[Id]].
+pub fn load_keys<M: Model + bson.Decode, V: bson.Encode + bson.Decode + Eq + Hash + std.Clone>(keys: [Key<M, V>]) -> Loaded<Key<M, V>, M> from {} needs { Store } fails { Error } {
+    find<M>(every()).load_keys(keys)?
+}
+
+/// As [[load]], but only the documents that also match the filter. With a [[Part]], MongoDB sends only its
+/// fields: `CustomerName.find(typeo.every()).load(ids)`.
+///
+/// It fails with [[Error.Invalid]] if the read has a skip or a limit.
+pub fn Find.load<M: Model, R: bson.Decode>(q: Find<M, R>, ids: [Id<M>]) -> Loaded<Id<M>, R> from {} needs { Store } fails { Error } { load_all(q, ids)? }
+
+/// As [[Find.load]], for a model whose ID is not a [[Id]].
+pub fn Find.load_keys<M: Model, R: bson.Decode, V: bson.Encode + bson.Decode + Eq + Hash + std.Clone>(q: Find<M, R>, keys: [Key<M, V>]) -> Loaded<Key<M, V>, R> from {} needs { Store } fails { Error } {
+    load_all(q, keys)?
+}
+
+priv fn load_all<M: Model, R: bson.Decode, K: bson.Encode + bson.Decode + Eq + Hash + std.Clone>(q: Find<M, R>, ids: [K]) -> Loaded<K, R> from {} needs { Store } fails { Error } {
+    if q.skipped != 0 || q.maximum is .Some(_) { fail .Invalid { field: "", rule: "no skip and no limit in a load" } }
+    let different: Set<K> = Set.new()
+    let wanted: Vec<K> = []
+    for id in ids { if different.insert(id.clone()) { wanted.push(id.clone()) } }
+    let documents: Map<K, R> = Map.new()
+    let start: u64 = 0
+    loop {
+        if start >= wanted.len() { break }
+        let end = std.num.min(start + LOAD_PAGE, wanted.len())
+        let some: Vec<K> = [ id.clone() for id in wanted[start..end] ]
+        let page = q.clone()
+        let by_id: Filter<M> = Filter { query: bson.doc().with("_id", bson.doc().with(r"$in", some)) }
+        page.filter = if q.filter.query.is_empty() { by_id } else { q.filter.and(by_id) }
+        for d in fetch(page, end - start)? {
+            let id = try { d.get<K>("_id")? } catch { e => fail .BadDocument { id: id_text(d), path: "_id", problem: "$e" } }
+            documents.insert(id, read_document<R>(d)?)
+        }
+        start = end
+    }
+    let missing: Vec<K> = []
+    for id in wanted {
+        if documents.contains(id) { continue }
+        // Through BSON, so that the result keeps nothing of the list of the caller.
+        missing.push(try { bson.Decode.from_bson<K>(bson.value(id))? } catch { e => fail not_valid(e) })
+    }
+    Loaded { documents, missing }
+}

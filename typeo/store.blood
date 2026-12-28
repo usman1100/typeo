@@ -75,6 +75,17 @@ pub struct FindAndUpdateCommand {
     pub update: bson.Document,
     /// Return the document as it is after the change, not before.
     pub return_new: bool,
+    /// Insert a document if none matches.
+    pub upsert: bool = false,
+}
+
+/// A delete of one document that returns the document.
+@derive(Eq, Show)
+pub struct FindAndDeleteCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    /// Selects the document if more than one matches.
+    pub sort: bson.Document,
 }
 
 /// The result of an update.
@@ -138,6 +149,7 @@ pub service Store {
     fn insert_many(c: InsertManyCommand) -> InsertManyResult fails { StoreError }
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
     fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError }
+    fn find_and_delete(c: FindAndDeleteCommand) -> Option<bson.Document> fails { StoreError }
     fn delete(c: DeleteCommand) -> u64 fails { StoreError }
     fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
     /// The definitions of the indexes. The list is empty if the collection does not exist.
