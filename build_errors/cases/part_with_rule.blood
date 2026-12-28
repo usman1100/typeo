@@ -1,0 +1,10 @@
+// error: has no effect in a part
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartWithRule {
+    @typeo.Model(id)
+    pub code: typeo.Key<Country, str>,
+    @typeo.Model(unique)
+    pub name: str,
+}

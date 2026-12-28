@@ -23,6 +23,33 @@ let one_name_per_city = typeo.unique_index([c.address.at(a.city).asc(), c.name.a
 
 Fields of two models in one index stop the build.
 
+## Only some documents
+
+A partial index has only the documents that a filter selects. It is smaller, and a unique one compares only these documents:
+
+```blood
+let in_stock = typeo.partial_index([f.name.asc()], f.stock.gt(0))
+let one_new_per_name = typeo.partial_unique_index([f.name.asc()], f.grade.eq(.New))
+```
+
+MongoDB uses `in_stock` only for a read that has the same condition, such as `f.stock.gt(0).and(f.name.eq("Bolt"))`.
+
+In this filter, MongoDB accepts `eq`, `gt`, `gte`, `lt`, `lte`, `one_of`, `.and()` and `.or()`. If it refuses the filter, `sync_indexes`
+gives `Store`.
+
+## Search for words
+
+`typeo.text_search` needs a text index. The weights tell which field is more important:
+
+```blood
+let search = typeo.text_index([f.name.weight(10), f.note.weight(1)])
+```
+
+- A collection can have one text index. Put all fields of the search in it.
+- MongoDB knows the forms of a word, such as `bolt` and `bolts`, in English. For another language, write
+  `typeo.text_index([..], "french")`. With `"none"`, it finds only the same word.
+- The report compares the fields, the weights and the language.
+
 ## Delete old documents
 
 `expires_after` on a date field makes an index that deletes documents. MongoDB deletes a document when its date is older than this

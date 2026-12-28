@@ -5,13 +5,13 @@
 Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](README.md) show how to use them.
 
 - **Models:** [`ModelAttrs`](#modelattrs), [`Model`](#model), [`Nested`](#nested)
-- **IDs:** [`Id`](#id), [`Id.from_raw`](#id-from-raw), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
-- **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
-- **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`raw_filter`](#raw-filter-fn)
-- **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`PartAttrs`](#partattrs), [`Part`](#part), [`find_part`](#find-part-fn)
+- **IDs:** [`Id`](#id), [`Key`](#key), [`Key.of`](#key-of), [`Id.from_raw`](#id-from-raw), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
+- **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Field.starts_with`](#field-starts-with), [`Field.contains`](#field-contains), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
+- **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`text_search`](#text-search-fn), [`raw_filter`](#raw-filter-fn)
+- **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.sort_by_score`](#find-sort-by-score), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`Part`](#part), [`find_part`](#find-part-fn)
 - **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`upsert`](#upsert-fn)
 - **Rules:** [`Rule`](#rule), [`Limit`](#limit)
-- **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`Date`](#date), [`expiring_index`](#expiring-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
+- **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`partial_index`](#partial-index-fn), [`partial_unique_index`](#partial-unique-index-fn), [`Text`](#text), [`Weight`](#weight), [`Field.weight`](#field-weight), [`text_index`](#text-index-fn), [`Date`](#date), [`expiring_index`](#expiring-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
 - **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
 - **Errors:** [`Error`](#error)
 - **The live layer:** [`Live`](#live)
@@ -134,6 +134,31 @@ pub struct Id<M> {
 ```
 
 The `_id` of a document of model `M`. An `Id<Order>` in a filter for `Item` stops the build.
+
+<a id="key"></a>
+
+### `Key`
+
+```blood reference
+pub struct Key<M, V> {
+    pub raw: V,
+}
+```
+
+The `_id` of a document of model `M`, if it is not an `ObjectId`: `typeo.Key<Country, str>`. MongoDB
+stores only the value.
+
+Use it in a [`Part`](#part) of a model that has an ID such as `str`. The model can use it too.
+
+<a id="key-of"></a>
+
+### `Key.of`
+
+```blood reference
+pub fn Key.of<M, V>(move raw: V) -> Key<M, V>
+```
+
+Makes a typed key. Nothing checks that a document has this ID.
 
 <a id="id-from-raw"></a>
 
@@ -317,6 +342,27 @@ pub fn Field.any<M, E>(f: Field<M, Vec<E>>, filter: Filter<E>) -> Filter<M> from
 One element of the array matches all of `filter`. Two separate conditions could match two
 different elements.
 
+<a id="field-starts-with"></a>
+
+### `Field.starts_with`
+
+```blood reference
+pub fn Field.starts_with<M>(f: Field<M, str>, text: str) -> Filter<M> from {}
+```
+
+The text starts with `text`. An index on the field makes this fast.
+
+<a id="field-contains"></a>
+
+### `Field.contains`
+
+```blood reference
+pub fn Field.contains<M>(f: Field<M, str>, text: str) -> Filter<M> from {}
+```
+
+The text contains `text`, with the same capital letters. MongoDB reads the text of each document, so
+this is slow in a large collection: see [`text_search`](#text-search-fn).
+
 <a id="order"></a>
 
 ### `Order`
@@ -414,6 +460,23 @@ pub fn every<M>() -> Filter<M>
 
 Selects all documents of a model.
 
+<a id="text-search-fn"></a>
+
+### `text_search`
+
+```blood reference
+pub fn text_search<M>(text: str) -> Filter<M> from {}
+```
+
+Selects documents that contain one or more of the words in `text`. The collection needs a
+[`text_index`](#text-index-fn). If not, the read fails with [`Error.Store`](#error).
+
+```blood
+Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
+```
+
+A user can write `-word` for documents without the word, and `"two words"` for exactly this text.
+
 <a id="raw-filter-fn"></a>
 
 ### `raw_filter`
@@ -470,6 +533,17 @@ pub fn Find.sort<M, R>(move q: Find<M, R>, order: Order<M>) -> Find<M, R>
 
 Adds a sort. The next call applies to documents that are equal in this one. A second sort on the
 same field replaces the first.
+
+<a id="find-sort-by-score"></a>
+
+### `Find.sort_by_score`
+
+```blood reference
+pub fn Find.sort_by_score<M, R>(move q: Find<M, R>) -> Find<M, R> from {}
+```
+
+Adds a sort by how well a document matches a [`text_search`](#text-search-fn), best one first. Without a
+`text_search` in the filter, the read fails with [`Error.Store`](#error).
 
 <a id="find-skip"></a>
 
@@ -551,18 +625,21 @@ problem of each document. Use it to repair old documents.
 pub fn Find.each<M: Model, R: bson.Decode>(q: Find<M, R>, visit: R -> () from
 ```
 
-Calls `visit` for each document that matches, in the order of the IDs. It has no maximum, and
-keeps only 1000 documents in memory. If `visit` fails, `each` stops with that error.
+Calls `visit` for each document that matches. It has no maximum, and keeps only 1000 documents in
+memory. If `visit` fails, `each` stops with that error.
 
 ```blood
 Item.find(typeo.every()).each { item => total += item.stock }?
 ```
 
-It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
-be slow, and can change the documents: it never gets one two times. It does not see one state of
-the collection: it can miss a document that another user inserts during the read.
+Without a sort, the order is the order of the IDs. With a sort, an index on the same fields and then
+the ID makes it fast: `typeo.index([f.name.asc(), f.id.asc()])`. It fails with [`Error.Invalid`](#error) if the
+sort uses an array or [`Find.sort_by_score`](#find-sort-by-score).
 
-It fails with [`Error.Invalid`](#error) if the read has a sort.
+It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
+be slow, and can change the documents. It gets no document two times, unless a field of the sort
+changes during the read. It does not see one state of the collection: it can miss a document that
+another user inserts during the read.
 
 <a id="find-first"></a>
 
@@ -584,27 +661,14 @@ pub fn Find.count<M: Model, R>(q: Find<M, R>) -> u64 needs
 
 The number of documents that `all` would return, without a maximum of its own.
 
-<a id="partattrs"></a>
-
-### `PartAttrs`
-
-```blood reference
-pub struct PartAttrs {
-    /// On one field, which is necessary: the ID of the document.
-    pub id: bool = false,
-}
-```
-
-What `@typeo.Part(..)` may set.
-
 <a id="part"></a>
 
 ### `Part`
 
 ```blood reference
 pub trait Part {
-    /// The names of the fields in MongoDB.
-    fn keys() -> Vec<str> from {};
+    /// The paths of the fields in MongoDB, such as `address.city`.
+    fn paths() -> Vec<str> from {};
 }
 ```
 
@@ -613,7 +677,7 @@ Some fields of a model. MongoDB sends only these fields.
 ```blood
 @derive(typeo.Part)
 struct ItemName {
-    @typeo.Part(id)
+    @typeo.Model(id)
     id: typeo.Id<Item>,
     name: str,
 }
@@ -621,11 +685,14 @@ struct ItemName {
 let names = ItemName.find(f.stock.lt(5)).sort(f.name.asc()).all()?
 ```
 
-The type of the ID names the model. The filter and the sort use the fields of the model, also
+The type of the ID names the model. If the ID of the model is not a [`Id`](#id), use [`Key`](#key):
+`typeo.Key<Country, str>`. The filter and the sort use the fields of the model, also
 fields that the part does not have.
 
 Each field must have the name and the type of a field in the model. If the field has a default in
 the model, it needs one here too. If not, the build stops.
+
+For some fields of a nested struct, use a smaller struct with `@derive(typeo.Nested)`.
 
 <a id="find-part-fn"></a>
 
@@ -1092,6 +1159,84 @@ pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {}
 An index that refuses a second document with the same values. MongoDB counts a missing field as
 a value here.
 
+<a id="partial-index-fn"></a>
+
+### `partial_index`
+
+```blood reference
+pub fn partial_index<M: Model>(fields: [Order<M>], filter: Filter<M>) -> Spec from {}
+```
+
+An index of only the documents that `filter` selects. MongoDB uses it only for a read whose filter
+has the same condition, or a smaller one.
+
+```blood
+typeo.partial_index([f.name.asc()], f.stock.gt(0))
+```
+
+MongoDB accepts `eq`, `gt`, `gte`, `lt`, `lte`, `one_of`, `and` and `or` in this filter.
+
+<a id="partial-unique-index-fn"></a>
+
+### `partial_unique_index`
+
+```blood reference
+pub fn partial_unique_index<M: Model>(fields: [Order<M>], filter: Filter<M>) -> Spec from {}
+```
+
+An index that refuses a second document with the same values, but only compares the documents that
+`filter` selects. See [`partial_index`](#partial-index-fn).
+
+<a id="text"></a>
+
+### `Text`
+
+```blood reference
+pub trait Text {}
+```
+
+A field that [`text_index`](#text-index-fn) can use.
+
+<a id="weight"></a>
+
+### `Weight`
+
+```blood reference
+pub struct Weight<M> {
+    // private fields
+}
+```
+
+One field of a [`text_index`](#text-index-fn).
+
+<a id="field-weight"></a>
+
+### `Field.weight`
+
+```blood reference
+pub fn Field.weight<M, V: Text>(f: Field<M, V>, weight: u32) -> Weight<M> from {}
+```
+
+The field in a [`text_index`](#text-index-fn). A word in a field with weight 10 counts 10 times as much as one in a
+field with weight 1. The largest weight is 99,999.
+
+<a id="text-index-fn"></a>
+
+### `text_index`
+
+```blood reference
+pub fn text_index<M: Model>(fields: [Weight<M>], language: str = "english") -> Spec from {}
+```
+
+The index that [`text_search`](#text-search-fn) needs. A collection can have only one.
+
+```blood
+typeo.text_index([f.name.weight(10), f.note.weight(1)])
+```
+
+MongoDB finds different forms of a word, such as `bolt` and `bolts`, by the rules of `language`.
+`"none"` finds only the same word.
+
 <a id="date"></a>
 
 ### `Date`
@@ -1518,6 +1663,12 @@ pub struct IndexCommand {
     pub sparse: bool,
     /// MongoDB deletes a document this number of seconds after the date in the field.
     pub expires_after: Option<u64> = .None,
+    /// The index has only the documents that this filter selects. Empty for all.
+    pub partial: bson.Document = bson.Document.new(),
+    /// For a text index: the weight of each field. Empty for other indexes.
+    pub weights: bson.Document = bson.Document.new(),
+    /// For a text index: the language of the text. Empty for other indexes.
+    pub language: str = "",
 }
 ```
 

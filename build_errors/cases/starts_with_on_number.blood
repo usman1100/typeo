@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn starts_with_on_number() -> typeo.Filter<Item> from {} { Item.fields().stock.starts_with("a") }

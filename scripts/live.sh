@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 
 port=${TYPEO_TEST_PORT:-37117}
 name="typeo-live-$$"
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+# If a test fails, the check of the documentation is possibly still at work.
+trap 'wait; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 docker run -d --name "$name" -p "127.0.0.1:$port:$port" "mongo:${MONGO_VERSION:-7}" \
     --replSet rs0 --bind_ip_all --port "$port" >/dev/null

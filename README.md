@@ -46,10 +46,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.3.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.4.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.3.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.4.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -142,6 +142,9 @@ Item.upsert_one(f.sku.eq("N-10"), .{ sku: "N-10", name: "Nut" }).inc(f.stock, 5)
 // Read any number of documents, without all of them in memory.
 let pieces: i64 = 0
 Item.find(f.stock.gt(0)).each { item => pieces += item.stock }?
+
+// Search for words, with the best ones first.
+let found = Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
 
 // Indexes come from the model.
 let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stock.desc()])])?

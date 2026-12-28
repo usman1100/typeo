@@ -1,0 +1,12 @@
+// error: has no field `town`
+namespace cases
+
+@derive(typeo.Nested)
+pub struct Town { pub town: str }
+
+@derive(typeo.Part)
+pub struct PartNestedUnknown {
+    @typeo.Model(id)
+    pub code: typeo.Key<Country, str>,
+    pub capital: Town,
+}

@@ -3,7 +3,7 @@ namespace cases
 
 @derive(typeo.Part)
 pub struct PartUnknownField {
-    @typeo.Part(id)
+    @typeo.Model(id)
     pub id: typeo.Id<Item>,
     pub nam: str,
 }

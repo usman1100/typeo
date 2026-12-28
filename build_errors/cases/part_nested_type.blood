@@ -1,0 +1,12 @@
+// error: different type in the model `Address`
+namespace cases
+
+@derive(typeo.Nested)
+pub struct City { pub city: i64 }
+
+@derive(typeo.Part)
+pub struct PartNestedType {
+    @typeo.Model(id)
+    pub code: typeo.Key<Country, str>,
+    pub capital: City,
+}

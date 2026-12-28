@@ -1,0 +1,9 @@
+// error: the ID of `Country` has a different type
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartIdType {
+    @typeo.Model(id)
+    pub code: typeo.Id<Country>,
+    pub name: str,
+}

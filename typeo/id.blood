@@ -7,6 +7,28 @@ pub struct Id<M> {
     pub raw: bson.ObjectId,
 }
 
+/// The `_id` of a document of model `M`, if it is not an `ObjectId`: `typeo.Key<Country, str>`. MongoDB
+/// stores only the value.
+///
+/// Use it in a [[Part]] of a model that has an ID such as `str`. The model can use it too.
+@derive(Copy, Eq, Hash, Show)
+pub struct Key<M, V> {
+    pub raw: V,
+}
+
+/// Makes a typed key. Nothing checks that a document has this ID.
+pub fn Key.of<M, V>(move raw: V) -> Key<M, V> { Key { raw } }
+
+impl<M, V: bson.Encode> bson.Encode for Key<M, V> {
+    fn to_bson(x: Self) -> bson.Value { bson.value(x.raw) }
+}
+
+impl<M, V: bson.Decode> bson.Decode for Key<M, V> {
+    fn from_bson(v: bson.Value) -> Key<M, V> fails { bson.Error } { Key { raw: bson.Decode.from_bson<V>(v)? } }
+}
+
+impl<M, V: Ordered> Ordered for Key<M, V> {}
+
 /// Makes a typed ID from an `ObjectId`. Nothing checks that a document has this ID.
 pub fn Id.from_raw<M>(raw: bson.ObjectId) -> Id<M> { Id { raw } }
 

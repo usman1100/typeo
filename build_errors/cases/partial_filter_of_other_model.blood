@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn partial_filter_of_other_model() -> typeo.Spec from {} { typeo.partial_index([Item.fields().name.asc()], Order.fields().total.gt(1)) }

@@ -574,7 +574,7 @@ test "live: find_and_update gives each document to one worker, in order" {
 
 @derive(typeo.Part, Eq, Show)
 struct ItemStock {
-    @typeo.Part(id)
+    @typeo.Model(id)
     id: typeo.Id<Item>,
     stock: i64 = 0,
 }
@@ -665,6 +665,107 @@ test "live: typeo stores the times, and MongoDB deletes the old documents" {
             let until = std.sys.Clock.wall().ns + 30_000_000_000
             loop { if Login.find(typeo.every()).count()? == 1 || std.sys.Clock.wall().ns > until { break } }
             assert Login.find(typeo.every()).all()?.len() == 1
+        }
+    }
+}
+
+@tag("live")
+test "live: each with a sort gives the order of the server, with missing and wrong values" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_sorted")?
+        defer client.close()
+        let db = client.database("typeo_sorted")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let many: Vec<Item.New> = [Item.New { sku: "P-${i % 7}", stock: i % 40, note: if i % 3 == 0 { .None } else { .Some("n${i % 700}") } } for i in 0..3300i64]
+            Item.insert_many(many).run()?
+            typeo.sync_indexes([typeo.index([f.note.asc(), f.id.asc()])])?
+            // The part does not have the field `note`, so this wrong type does not stop it.
+            db.collection("items").update_many(bson.doc().with("stock", 39i64), bson.doc().with(r"$set", bson.doc().with("note", 5i32)))?
+            let orders: Vec<Vec<typeo.Order<Item>>> = [
+                [f.note.asc()],
+                [f.note.desc()],
+                [f.sku.desc(), f.note.asc()],
+                [f.stock.asc(), f.sku.asc(), f.id.desc()],
+            ]
+            for order in orders {
+                let (q, by_server) = (ItemStock.find(typeo.every()), ItemStock.find(typeo.every()).limit(5000))
+                for o in order {
+                    q = q.sort(o)
+                    by_server = by_server.sort(o)
+                }
+                let seen: Vec<ItemStock> = []
+                q.each { s => seen.push(s.clone()) }?
+                // The last order has the ID already, from the largest one.
+                let expected = (if order.len() == 3 { by_server } else { by_server.sort(f.id.asc()) }).all()?
+                assert seen.len() == 3300
+                let wrong: Vec<str> = []
+                for i in 0..3300 { if seen[i] != expected[i] { wrong.push("$i") } }
+                assert (order.len(), "$order", wrong.len()) == (order.len(), "$order", 0)
+            }
+        }
+    }
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Place { city: str, zip: Option<str> }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "countries")
+struct Country {
+    @typeo.Model(id)
+    code: str,
+    language: str,
+    text: str = "",
+    capital: Place,
+    towns: Vec<Place> = [],
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct City { city: str }
+
+@derive(typeo.Part, Eq, Show)
+struct Cities {
+    @typeo.Model(id)
+    code: typeo.Key<Country, str>,
+    capital: City,
+    towns: Vec<City> = [],
+}
+
+@tag("live")
+test "live: partial and text indexes, search, and parts of nested structs" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_text")?
+        defer client.close()
+        let db = client.database("typeo_text")
+        provide { typeo.mongo.Live(db) } {
+            let (c, p) = (Country.fields(), Place.fields())
+            let specs = [
+                typeo.partial_unique_index([c.language.asc()], c.code.gt("M").and(c.text.eq("one"))),
+                typeo.text_index([c.text.weight(1), c.capital.at(p.city).weight(20)]),
+            ]
+            assert typeo.sync_indexes(specs)?.created.len() == 2
+            let again = typeo.sync_indexes(specs)?
+            assert again.created.is_empty() && again.different.is_empty() && again.unknown.is_empty()
+
+            // `language` has a use of its own here, which a text index must not disturb.
+            let rivers = "Rivers and lahore (old) *"
+            Country.insert(.{ code: "PK", language: "urdu", text: rivers, capital: Place { city: "Islamabad", zip: .Some("44000") }, towns: .Some([Place { city: "Lahore", zip: .None }]) }).run()?
+            Country.insert(.{ code: "XX", language: "urdu", text: "one", capital: Place { city: "Lahore", zip: .None } }).run()?
+            assert (try Country.insert(.{ code: "YY", language: "urdu", text: "one", capital: Place { city: "a", zip: .None } }).run()) is .Err(.Duplicate { .. })
+
+            let found = Country.find(typeo.text_search("LAHORE")).sort_by_score().all()?
+            assert [x.code.clone() for x in found] == ["XX", "PK"]
+            assert Country.find(c.language.eq("urdu").and(typeo.text_search("river"))).count()? == 1
+            let seen: u64 = 0
+            Country.find(typeo.text_search("lahore -river")).each { _x => seen += 1 }?
+            assert seen == 1
+
+            assert Country.find(c.text.starts_with("Rivers and")).count()? == 1 && Country.find(c.text.starts_with("and")).count()? == 0
+            assert Country.find(c.text.contains("(old) *")).count()? == 1 && Country.find(c.text.contains("river.")).count()? == 0
+
+            let parts = Cities.find(c.code.eq("PK")).all()?
+            assert parts == [Cities { code: typeo.Key.of("PK"), capital: City { city: "Islamabad" }, towns: [City { city: "Lahore" }] }]
         }
     }
 }

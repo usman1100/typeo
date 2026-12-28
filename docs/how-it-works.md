@@ -48,6 +48,9 @@ compares them.
 after the last ID of the one before. The index of `_id` makes this fast. If the filter selects few documents of a large
 collection, an index on its fields helps, as for each read.
 
+With a sort, the next `find` starts after the values of the last document. A document with a value of a wrong type is not left out:
+the read reports it.
+
 ## How the build finds errors
 
 A `Field<Item, i64>` knows its model and its value type. `f.stock.lt(5)` gives a `Filter<Item>`, and `Item.find` accepts only that. So a

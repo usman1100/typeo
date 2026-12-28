@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 (2026-12-28)
+
+- `typeo.partial_index` and `typeo.partial_unique_index`: indexes of only the documents that a filter selects.
+- `typeo.text_index`, `typeo.text_search` and `.sort_by_score()`: search for words.
+- `starts_with` and `contains` on text fields.
+- `.each` works with a `.sort()`.
+- A `typeo.Part` can have some fields of a nested struct, and `typeo.Key` for a model whose ID is not a `typeo.Id`.
+- The build compares the type of the ID in a part with the model.
+
+Changes that can stop your build:
+
+- In a part, write `@typeo.Model(id)` in place of `@typeo.Part(id)`. `typeo.PartAttrs` is removed.
+- `IndexCommand` has the new fields `partial`, `weights` and `language`. This is important only if you wrote your own layer.
+
 ## 0.3.0 (2026-12-28)
 
 - `.each { item => .. }` on a read: any number of documents, with only 1,000 in memory.
