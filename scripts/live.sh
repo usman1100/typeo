@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts a disposable MongoDB server in Docker, runs the live tests and the stock example against
-# it, and removes it. The server is a replica set, because transactions need one.
+# Starts a disposable MongoDB server in Docker, runs the live tests, the stock example and the
+# program of the README against it, and removes it. The server is a replica set, because transactions need one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,4 +21,5 @@ url="mongodb://127.0.0.1:$port/?replicaSet=rs0"
 TYPEO_TEST_URL=$url blood test typeo_mongo --tag live
 
 MONGO_URL=$url blood run stock.main | diff examples/stock/expected.txt -
-echo "ok: live tests and the stock example"
+MONGO_URL=$url python3 scripts/readme.py
+echo "ok: live tests, the stock example and the README"
