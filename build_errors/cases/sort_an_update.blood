@@ -1,0 +1,4 @@
+// error: sort
+namespace cases
+
+pub fn sort_an_update() -> typeo.Update<Item, Item.Patch> from {} { Item.update_many(typeo.every()).sort(Item.fields().name.asc()) }

@@ -9,14 +9,14 @@ Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](READM
 - **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
 - **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`raw_filter`](#raw-filter-fn)
 - **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.first`](#find-first), [`Find.count`](#find-count)
-- **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run)
+- **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`upsert`](#upsert-fn)
 - **Rules:** [`Rule`](#rule), [`Limit`](#limit)
 - **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
 - **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
 - **Errors:** [`Error`](#error)
 - **The live layer:** [`Live`](#live)
 - **The recorder:** [`Command`](#command), [`Reply`](#reply), [`RecorderControl`](#recordercontrol), [`Recorder`](#recorder)
-- **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`UpdateCommand`](#updatecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
+- **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`InsertManyCommand`](#insertmanycommand), [`InsertManyResult`](#insertmanyresult), [`UpdateCommand`](#updatecommand), [`FindAndUpdateCommand`](#findandupdatecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
 
 ## Models
 
@@ -79,12 +79,12 @@ struct Item {
 The derive makes the BSON mapping and these items:
 
 - `Item.fields()`: a typed field for each field of the struct, for filters and sorts.
-- `Item.New`: the values for `Item.insert(new)`. A field with a default can be left out, and so
+- `Item.New`: the values for `Item.insert(new)` and `Item.insert_many([new])`. A field with a default can be left out, and so
   can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
 - `Item.Patch`: the changes for `.set(patch)`, without the ID.
 - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
-- `Item.find`, `Item.update_one`, `Item.update_many`, `Item.delete_one` and `Item.delete_many`:
-  each needs a filter. Use `typeo.every()` to select all documents.
+- `Item.find`, `Item.update_one`, `Item.update_many`, `Item.upsert_one`, `Item.find_and_update`,
+  `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
 
 A read ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
 A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value gives
@@ -586,6 +586,43 @@ pub fn Insert.run<M: Model + bson.Encode + bson.Decode>(q: Insert<M>) -> M from 
 
 Checks the rules, stores the document and returns it with its ID and its defaults.
 
+<a id="insertmany"></a>
+
+### `InsertMany`
+
+```blood reference
+pub struct InsertMany<M> {
+    // private fields
+}
+```
+
+New documents of model `M`.
+
+<a id="insert-many-fn"></a>
+
+### `insert_many`
+
+```blood reference
+pub fn insert_many<M, N: bson.Encode>(new: Vec<N>) -> InsertMany<M> from {}
+```
+
+Starts an insert of many documents. `Item.insert_many(new)` calls this.
+
+<a id="insertmany-run"></a>
+
+### `InsertMany.run`
+
+```blood reference
+pub fn InsertMany.run<M: Model + bson.Encode + bson.Decode>(q: InsertMany<M>) -> Vec<M> from {} needs
+```
+
+Checks the rules of all documents, stores the documents in order, and returns them with their IDs
+and their defaults. An empty list sends nothing.
+
+If a value breaks a rule, typeo sends nothing. The field in [`Error.Invalid`](#error) then starts with the
+position of the document, such as `2.stock` for the third one. If MongoDB refuses a document, it
+stops there, and the documents before it stay: see [`Error.InsertStopped`](#error).
+
 <a id="change"></a>
 
 ### `Change`
@@ -728,10 +765,116 @@ Removes each element that is equal to `item` from an array.
 ### `Update.run`
 
 ```blood reference
-pub fn Update.run<M: Model, P>(u: Update<M, P>) -> UpdateCounts needs
+pub fn Update.run<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> UpdateCounts needs
 ```
 
 Checks the rules and sends the update.
+
+<a id="findandupdate"></a>
+
+### `FindAndUpdate`
+
+```blood reference
+pub struct FindAndUpdate<M, P> {
+    // private fields
+}
+```
+
+A change to one document that also returns the document. MongoDB does both as one step.
+
+<a id="find-and-update-fn"></a>
+
+### `find_and_update`
+
+```blood reference
+pub fn find_and_update<M, P>(filter: Filter<M>) -> FindAndUpdate<M, P> from {}
+```
+
+Starts a change that returns the document. `Item.find_and_update(filter)` calls this.
+
+<a id="findandupdate-sort"></a>
+
+### `FindAndUpdate.sort`
+
+```blood reference
+pub fn FindAndUpdate.sort<M, P>(move q: FindAndUpdate<M, P>, order: Order<M>) -> FindAndUpdate<M, P>
+```
+
+Selects which document changes if more than one matches: the first one in this order. The next
+call applies to documents that are equal in this one.
+
+<a id="findandupdate-set"></a>
+
+### `FindAndUpdate.set`
+
+```blood reference
+pub fn FindAndUpdate.set<M, P: Patch>(move q: FindAndUpdate<M, P>, patch: P) -> FindAndUpdate<M, P>
+```
+
+See [`Update.set`](#update-set).
+
+<a id="findandupdate-inc"></a>
+
+### `FindAndUpdate.inc`
+
+```blood reference
+pub fn FindAndUpdate.inc<M, P, V: bson.Encode + Number>(move q: FindAndUpdate<M, P>, field: Field<M, V>, by: V) -> FindAndUpdate<M, P>
+```
+
+See [`Update.inc`](#update-inc).
+
+<a id="findandupdate-push"></a>
+
+### `FindAndUpdate.push`
+
+```blood reference
+pub fn FindAndUpdate.push<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P>
+```
+
+See [`Update.push`](#update-push).
+
+<a id="findandupdate-add-to-set"></a>
+
+### `FindAndUpdate.add_to_set`
+
+```blood reference
+pub fn FindAndUpdate.add_to_set<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P>
+```
+
+See [`Update.add_to_set`](#update-add-to-set).
+
+<a id="findandupdate-pull"></a>
+
+### `FindAndUpdate.pull`
+
+```blood reference
+pub fn FindAndUpdate.pull<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P>
+```
+
+See [`Update.pull`](#update-pull).
+
+<a id="findandupdate-run"></a>
+
+### `FindAndUpdate.run`
+
+```blood reference
+pub fn FindAndUpdate.run<M: Model + bson.Encode + bson.Decode, P>(q: FindAndUpdate<M, P>) -> Option<M> from {} needs
+```
+
+Checks the rules, changes the document and returns it as it is after the change. The result is
+`.None` if no document matches.
+
+If it fails with [`Error.BadDocument`](#error), the change is stored, but the document does not fit the struct.
+
+<a id="findandupdate-run-before"></a>
+
+### `FindAndUpdate.run_before`
+
+```blood reference
+pub fn FindAndUpdate.run_before<M: Model + bson.Encode + bson.Decode, P>(q: FindAndUpdate<M, P>) -> Option<M> from {} needs
+```
+
+As [`FindAndUpdate.run`](#findandupdate-run), but it returns the document as it was before the change.
 
 <a id="delete"></a>
 
@@ -764,6 +907,23 @@ pub fn Delete.run<M: Model>(q: Delete<M>) -> u64 needs
 ```
 
 Sends the delete and returns the number of deleted documents.
+
+<a id="upsert-fn"></a>
+
+### `upsert`
+
+```blood reference
+pub fn upsert<M, P, N: bson.Encode>(filter: Filter<M>, new: N) -> Update<M, P> from {}
+```
+
+Starts an update with a new document. `Item.upsert_one(filter, new)` calls this.
+
+If no document matches `filter`, MongoDB inserts `new`, and the other steps of the update apply to
+it: with `stock: 0` in `new`, `.inc(f.stock, 5)` stores 5. Without other steps, a document that
+matches does not change.
+
+Two calls at the same time can both insert. Put a unique index on the field of the filter: one of
+them then fails with [`Error.Duplicate`](#error), and you can call it again.
 
 ## Rules
 
@@ -949,6 +1109,10 @@ pub enum Error {
     /// The connection stopped after the send, so the write possibly happened. Read the document
     /// before you try again: a second `.inc()` could change it two times.
     OutcomeUnknown,
+    /// An `insert_many` stopped. The first `stored` documents are in the database, and `cause` belongs
+    /// to the next one. If `cause` is `OutcomeUnknown`, more documents are possibly stored. In a
+    /// transaction, no document stays if you do not commit.
+    InsertStopped { stored: u64, cause: Error },
     /// The driver reported a different error.
     Store {
         message: str,
@@ -995,7 +1159,9 @@ pub enum Command {
     Find(FindCommand),
     Count(CountCommand),
     Insert(InsertCommand),
+    InsertMany(InsertManyCommand),
     Update(UpdateCommand),
+    FindAndUpdate(FindAndUpdateCommand),
     Delete(DeleteCommand),
     Aggregate(AggregateCommand),
     ListIndexes(str),
@@ -1011,12 +1177,14 @@ A command that the [`Recorder`](#recorder) got.
 
 ```blood reference
 pub enum Reply {
-    /// For `find`, `aggregate` and `list_indexes`.
+    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, one document or none.
     Documents(Vec<bson.Document>),
     /// For `count`, and the number of deleted documents for `delete`.
     Count(u64),
-    /// For `insert`.
+    /// For `insert`, and for `insert_many` if it stored all documents.
     Inserted,
+    /// For an `insert_many` that stopped after `stored` documents.
+    InsertedSome { stored: u64, failure: StoreError },
     /// For `update`.
     Updated(UpdateCounts),
     /// For `create_index`.
@@ -1118,6 +1286,35 @@ pub struct InsertCommand {
 
 An insert of one document.
 
+<a id="insertmanycommand"></a>
+
+### `InsertManyCommand`
+
+```blood reference
+pub struct InsertManyCommand {
+    pub collection: str,
+    /// One document or more.
+    pub documents: Vec<bson.Document>,
+}
+```
+
+An insert of many documents, in order.
+
+<a id="insertmanyresult"></a>
+
+### `InsertManyResult`
+
+```blood reference
+pub struct InsertManyResult {
+    /// The number of stored documents, from the start of the list.
+    pub stored: u64,
+    /// Why it stopped before the end.
+    pub failure: Option<StoreError> = .None,
+}
+```
+
+The result of an insert of many documents.
+
 <a id="updatecommand"></a>
 
 ### `UpdateCommand`
@@ -1128,10 +1325,30 @@ pub struct UpdateCommand {
     pub filter: bson.Document,
     pub update: bson.Document,
     pub many: bool,
+    /// Insert a document if none matches.
+    pub upsert: bool = false,
 }
 ```
 
 An update. `many` is false for one document.
+
+<a id="findandupdatecommand"></a>
+
+### `FindAndUpdateCommand`
+
+```blood reference
+pub struct FindAndUpdateCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    /// Selects the document if more than one matches.
+    pub sort: bson.Document,
+    pub update: bson.Document,
+    /// Return the document as it is after the change, not before.
+    pub return_new: bool,
+}
+```
+
+An update of one document that returns the document.
 
 <a id="updatecounts"></a>
 
@@ -1143,6 +1360,8 @@ pub struct UpdateCounts {
     pub matched: u64,
     /// Documents that changed. This is less than `matched` if some already had the new values.
     pub modified: u64,
+    /// Documents that an upsert inserted: 0 or 1. `matched` does not count them.
+    pub inserted: u64 = 0,
 }
 ```
 
@@ -1203,7 +1422,10 @@ pub service Store {
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
     fn count(c: CountCommand) -> u64 fails { StoreError }
     fn insert(c: InsertCommand) fails { StoreError }
+    /// Fails only if it does not know that a document was stored. See [[InsertManyResult]].
+    fn insert_many(c: InsertManyCommand) -> InsertManyResult fails { StoreError }
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
+    fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError }
     fn delete(c: DeleteCommand) -> u64 fails { StoreError }
     fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
     /// The definitions of the indexes. The list is empty if the collection does not exist.

@@ -423,3 +423,151 @@ test "live: closing a session drops its open transaction" {
         provide { typeo.mongo.Live(db) } { assert Item.find(typeo.every()).count()? == 0 }
     }
 }
+
+@tag("live")
+test "live: insert_many stores all documents, or stops at the first that MongoDB refuses" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_insert_many")?
+        defer client.close()
+        let db = client.database("typeo_insert_many")
+        db.collection("items").create_index(bson.doc().with("sku", 1i32), mongo.IndexOptions { unique: true })?
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let many: Vec<Item.New> = [Item.New { sku: "P-$i", stock: i } for i in 0..2500i64]
+            let made = Item.insert_many(many).run()?
+            assert made.len() == 2500 && made[2499].sku == "P-2499"
+            assert Item.find(typeo.every()).count()? == 2500
+            assert Item.find(f.id.eq(made[7].id)).first()? == .Some(made[7].clone())
+
+            let stopped = try Item.insert_many([.{ sku: "a" }, .{ sku: "b" }, .{ sku: "a" }, .{ sku: "c" }]).run()
+            assert stopped == .Err(.InsertStopped { stored: 2, cause: .Duplicate { index: "sku_1" } })
+            assert Item.find(f.sku.one_of(["a", "b", "c"])).count()? == 2
+        }
+
+        let session = client.start_session()?
+        defer session.close()
+        let inside = session.database("typeo_insert_many")
+        session.begin()?
+        provide { typeo.mongo.Live(inside) } {
+            assert (try Item.insert_many([.{ sku: "x" }, .{ sku: "x" }]).run()) is .Err(.InsertStopped { .. })
+        }
+        session.abort()
+        provide { typeo.mongo.Live(db) } { assert Item.find(Item.fields().sku.eq("x")).count()? == 0 }
+    }
+}
+
+@tag("live")
+test "live: an upsert inserts a full document, or changes the one that matches" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_upsert")?
+        defer client.close()
+        let db = client.database("typeo_upsert")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let bolt = f.sku.eq("B-10")
+            let add = Item.upsert_one(bolt, .{ sku: "B-10", note: .Some("new") }).inc(f.stock, 5).push(f.tags, "x")
+            assert add.run()? == typeo.UpdateCounts { matched: 0, modified: 0, inserted: 1 }
+            let first = Item.find(bolt).first()?.unwrap_or(Item { id: typeo.Id.from_raw(bson.ObjectId.ZERO), sku: "", note: .None })
+            assert first.stock == 5 && first.tags == ["x"] && first.note == .Some("new")
+            assert add.run()? == typeo.UpdateCounts { matched: 1, modified: 1 }
+            assert Item.find(bolt.and(f.stock.eq(10)).and(f.id.eq(first.id))).count()? == 1
+
+            // Without a step, a document that matches stays the same.
+            assert Item.upsert_one(bolt, .{ sku: "B-10", stock: 99 }).run()? == typeo.UpdateCounts { matched: 1, modified: 0 }
+            // The ID and the replaced values of the filter do not stop the insert.
+            let id: typeo.Id<Item> = typeo.Id.parse("65f0c1a2b3c4d5e6f7a8b9c0")?
+            let by_id = Item.upsert_one(f.id.eq(id).and(f.note.eq("old")), .{ sku: "N-10" }).set(.{ note: .Clear, stock: .Set(3) })
+            assert by_id.run()?.inserted == 1
+            assert Item.find(f.id.one_of([id])).first()? == .Some(Item { id, sku: "N-10", stock: 3, note: .None })
+            assert Item.upsert_one(f.sku.one_of(["S-1"]), .{ sku: "S-1" }).run()?.inserted == 1
+
+            let (c, a) = (Customer.fields(), Address.fields())
+            let visit = Customer.upsert_one(c.id.eq(1).and(c.address.at(a.city).eq("Lahore")), .{ id: 1, name: "Ada", address: .Some(Address { city: "Lahore" }) })
+                .inc(c.address.at(a.visits), 1)
+            assert visit.run()?.inserted == 1
+            assert visit.run()?.matched == 1
+            let ada = Customer.find(typeo.every()).all_checked()?
+            assert ada.bad.is_empty() && ada.good.len() == 1
+            assert ada.good[0].address == .Some(Address { city: "Lahore", visits: 2 })
+        }
+    }
+}
+
+/// Adds one piece, and inserts the item if it is not there.
+priv fn add_one(db: mongo.Database) -> u64 needs { mongo.Io } fails { typeo.Error } {
+    try {
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let add = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10" }).inc(f.stock, 1)
+            match (try add.run()) {
+                .Ok(counts) => counts.inserted,
+                .Err(.Duplicate { .. }) => add.run()?.inserted,
+                .Err(e) => fail e.clone(),
+            }
+        }
+    } catch {
+        typeo.StoreError.Failed { message } => fail .Store { message },
+        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
+        _ => ?,
+    }
+}
+
+/// Takes the item with the most pieces that nobody took. The result is empty if there is none.
+priv fn take_one(db: mongo.Database) -> str needs { mongo.Io } fails { typeo.Error } {
+    try {
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let taken = Item.find_and_update(f.note.is_missing()).sort(f.stock.desc()).set(.{ note: .Set("taken") }).run()?
+            if taken is .Some(item) { item.sku.clone() } else { "" }
+        }
+    } catch {
+        typeo.StoreError.Failed { message } => fail .Store { message },
+        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
+        _ => ?,
+    }
+}
+
+@tag("live")
+test "live: many upserts at the same time make one document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let client = fresh("typeo_upsert_race")?
+        defer client.close()
+        let db = client.database("typeo_upsert_race")
+        provide { typeo.mongo.Live(db) } { typeo.sync_indexes([typeo.unique_index([Item.fields().sku.asc()])])? }
+        let tasks: Vec<u64> = [n for n in 0..40u64]
+        let inserted: u64 = 0
+        let results = std.tasks.par_map(tasks) { _n => try add_one(db) }
+        for r in results {
+            assert r is .Ok(_)
+            if r is .Ok(n) { inserted += n }
+        }
+        assert inserted == 1
+        provide { typeo.mongo.Live(db) } { assert Item.find(Item.fields().stock.eq(40)).count()? == 1 }
+    }
+}
+
+@tag("live")
+test "live: find_and_update gives each document to one worker, in order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let client = fresh("typeo_find_and_update")?
+        defer client.close()
+        let db = client.database("typeo_find_and_update")
+        let f = Item.fields()
+        provide { typeo.mongo.Live(db) } {
+            Item.insert_many([.{ sku: "a", stock: 1 }, .{ sku: "b", stock: 3 }, .{ sku: "c", stock: 2 }]).run()?
+            let largest = Item.find_and_update(typeo.every()).sort(f.stock.desc()).inc(f.stock, 1)
+            assert largest.run_before()? is .Some(old) && old.sku == "b" && old.stock == 3
+            assert largest.run()? is .Some(new) && new.sku == "b" && new.stock == 5
+            assert Item.find_and_update(f.sku.eq("z")).inc(f.stock, 1).run()? is .None
+        }
+        let workers: Vec<u64> = [n for n in 0..10u64]
+        let taken: Vec<str> = []
+        let results = std.tasks.par_map(workers) { _n => try take_one(db) }
+        for r in results {
+            assert r is .Ok(_)
+            if r is .Ok(sku) && !sku.is_empty() { taken.push(sku.clone()) }
+        }
+        taken.sort()
+        assert taken == ["a", "b", "c"]
+    }
+}

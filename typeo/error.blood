@@ -15,6 +15,10 @@ pub enum Error {
     /// The connection stopped after the send, so the write possibly happened. Read the document
     /// before you try again: a second `.inc()` could change it two times.
     OutcomeUnknown,
+    /// An `insert_many` stopped. The first `stored` documents are in the database, and `cause` belongs
+    /// to the next one. If `cause` is `OutcomeUnknown`, more documents are possibly stored. In a
+    /// transaction, no document stays if you do not commit.
+    InsertStopped { stored: u64, cause: Error },
     /// The driver reported a different error.
     Store {
         message: str,

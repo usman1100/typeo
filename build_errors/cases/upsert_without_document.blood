@@ -1,0 +1,4 @@
+// error: argument
+namespace cases
+
+pub fn upsert_without_document() -> typeo.Update<Item, Item.Patch> from {} { Item.upsert_one(typeo.every()) }

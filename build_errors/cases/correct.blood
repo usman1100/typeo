@@ -12,6 +12,9 @@ pub fn correct_writes(id: typeo.Id<Item>) -> u64 needs { typeo.Store } fails { t
     let f = Item.fields()
     let made = Item.insert(.{ name: "Bolt", grade: .New }).run()?
     let changed = Item.update_one(f.id.eq(id)).set(.{ name: .Set("Nut"), note: .Clear }).inc(f.stock, 1).run()?
+    let made_too = Item.insert_many([.{ name: "Bolt", grade: .New }, .{ name: "Nut", grade: .Used }]).run()?
+    Item.upsert_one(f.name.eq("Nut"), .{ name: "Nut", grade: .New }).inc(f.stock, made_too[0].stock).run()?
+    Item.find_and_update(f.id.eq(id)).sort(f.name.asc()).set(.{ note: .Clear }).push(f.parts, Size { width: 2 }).run()?
     changed.matched + Item.delete_many(f.id.eq(made.id)).run()?
 }
 

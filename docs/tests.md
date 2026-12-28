@@ -26,7 +26,10 @@ test "low stock is sorted by name" {
 | `all`, `all_checked`, `first`, `raw_aggregate` | `.Documents([..])` |
 | `count`, `delete_one`, `delete_many` | `.Count(n)` |
 | `insert` | `.Inserted` |
+| `insert_many` | `.Inserted`, or `.InsertedSome { stored, failure }` if it stops |
 | `update_one`, `update_many` | `.Updated(typeo.UpdateCounts { matched, modified })` |
+| `upsert_one` | The same, with `inserted: 1` if it inserts |
+| `find_and_update` | `.Documents([..])` with one document, or none |
 | `sync_indexes` | `.Documents([..])` for each collection, and `.IndexCreated` for each new index |
 | each command | `.Failure(e)`, to test an error |
 

@@ -8,6 +8,7 @@ All queries fail with `typeo.Error`.
 | `Duplicate { index }` | A unique index refused the write | Tell the user that the value exists |
 | `BadDocument { id, path, problem }` | A stored document does not fit the struct | [Repair the document](change-a-model.md#find-bad-documents) |
 | `TooMany { limit }` | `.all()` has no limit, and more than 1,000 documents match | Add `.limit(n)` |
+| `InsertStopped { stored, cause }` | `insert_many` stopped. The first `stored` documents are in the database | Examine `cause`, and continue after the document that it refused |
 | `OutcomeUnknown` | The connection stopped after the send | Read before you write again |
 | `Store { message, code, restart_transaction }` | A different error of the driver or the server | If `restart_transaction` is true, [start the transaction again](transactions.md#if-two-transactions-change-the-same-document). If not, record it, and stop |
 
@@ -33,6 +34,14 @@ two steps change the same field, that a step changes the ID, or that the update 
 
 `index` is the name of the index, such as `sku_1`, or `_id_` if the ID exists. For the names, see
 [Indexes](indexes.md#the-report).
+
+## InsertStopped
+
+MongoDB stores the documents of an `insert_many` in order. `stored` is the number of documents before the stop, so it is also the
+position of the document that MongoDB refused. `cause` is the error for that document, such as `Duplicate`.
+
+If `cause` is `OutcomeUnknown`, more than `stored` documents are possibly in the database. In a transaction, no document
+stays if you do not commit.
 
 ## OutcomeUnknown
 

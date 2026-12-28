@@ -35,12 +35,32 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
         try { let _ = db.collection(c.collection).insert_one(c.document)? } catch { e => fail store_error(e) }
     }
 
+    fn insert_many(c: typeo.InsertManyCommand) -> typeo.InsertManyResult fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        let e = match move (try items.insert_many(c.documents)) {
+            .Ok(ids) => return typeo.InsertManyResult { stored: ids.len() },
+            .Err(e) => e,
+        }
+        // Only this error has a count. A stopped transaction stored nothing.
+        if e is .Write(w) && !e.has_label("TransientTransactionError") {
+            return typeo.InsertManyResult { stored: w.result.inserted, failure: .Some(store_error(e)) }
+        }
+        fail store_error(e)
+    }
+
     fn update(c: typeo.UpdateCommand) -> typeo.UpdateCounts fails { typeo.StoreError } {
         let items = db.collection(c.collection)
         let r = try {
-            if c.many { items.update_many(c.filter, c.update)? } else { items.update_one(c.filter, c.update)? }
+            let options = mongo.UpdateOptions { upsert: c.upsert }
+            if c.many { items.update_many(c.filter, c.update, options)? } else { items.update_one(c.filter, c.update, options)? }
         } catch { e => fail store_error(e) }
-        typeo.UpdateCounts { matched: r.matched, modified: r.modified }
+        typeo.UpdateCounts { matched: r.matched, modified: r.modified, inserted: if r.upserted_id is .Some(_) { 1 } else { 0 } }
+    }
+
+    fn find_and_update(c: typeo.FindAndUpdateCommand) -> Option<bson.Document> fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        let options = mongo.FindAndModifyOptions { sort: c.sort.clone(), return_new: c.return_new }
+        try { items.find_one_and_update<bson.Document, bson.Document>(c.filter, c.update, options)? } catch { e => fail store_error(e) }
     }
 
     fn delete(c: typeo.DeleteCommand) -> u64 fails { typeo.StoreError } {

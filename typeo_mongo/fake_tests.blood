@@ -50,6 +50,27 @@ test "a stopped transaction can start again, also if the server was interrupted"
     assert store_error(refused) is .Failed { code: .Some(13), restart_transaction: false, .. }
 }
 
+test "insert_many keeps the count of a partial write, but not of a stopped transaction" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let refused = bson.doc().with("index", 1i32).with("code", 11000i32).with("errmsg", "E11000 collection: a index: sku_1 dup key: x")
+        let partial = bson.doc().with("n", 1i32).with("writeErrors", bson.array([refused]))
+        fake.reply("insert", .Document(partial))
+        let conflict = bson.doc().with("index", 1i32).with("code", 112i32).with("errmsg", "write conflict")
+        let stopped = bson.doc().with("n", 1i32).with("writeErrors", bson.array([conflict])).with("errorLabels", bson.array(["TransientTransactionError"]))
+        fake.reply("insert", .Document(stopped))
+        fake.reply("insert", .Error { code: 13, message: "no" })
+        let db = fake.client().database("shop")
+        provide { Live(db) } {
+            let two = Item.insert_many([.{ sku: "a" }, .{ sku: "a" }])
+            assert (try two.run()) == .Err(.InsertStopped { stored: 1, cause: .Duplicate { index: "sku_1" } })
+            assert (try two.run()) is .Err(.Store { restart_transaction: true, .. })
+            assert (try two.run()) is .Err(.Store { code: .Some(13), .. })
+        }
+    }
+}
+
 test "a duplicate key names its index" {
     assert index_name(r#"E11000 duplicate key error collection: shop.items index: sku_1 dup key: { sku: "B-10" }"#) == "sku_1"
     assert index_name("duplicate key") == ""

@@ -356,7 +356,7 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let changes = changes_body(mut b, s, plan)?
     let rules = rules_body(mut b, s, plan)?
     let check_refined = check_refined_body(mut b, s, plan)?
-    let new = new_fields(mut b, s, plan)?
+    let new_items = new_fields(mut b, s, plan)?
     let patch = patch_fields(mut b, s, plan)?
     let new_ty = std.meta.push_ty(mut b, .Emitted { item: 1 })
     let patch_ty = std.meta.push_ty(mut b, .Emitted { item: 2 })
@@ -366,6 +366,16 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let insert = std.meta.declared_use(s, "typeo.insert")?
     let update = std.meta.declared_use(s, "typeo.update")?
     let delete = std.meta.declared_use(s, "typeo.delete")?
+    let new_list = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.Vec")?, args: [new_ty] })
+    let insert_many_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.InsertMany")?, args: [model] })
+    let find_and_update_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.FindAndUpdate")?, args: [model, patch_ty] })
+    let insert_many = std.meta.declared_use(s, "typeo.insert_many")?
+    let upsert = std.meta.declared_use(s, "typeo.upsert")?
+    let find_and_update = std.meta.declared_use(s, "typeo.find_and_update")?
+    let new = std.meta.param(mut b, 1u32)
+    let insert_many_body: std.meta.Expr = quote { $insert_many::<$model, $new_ty>($filter) }
+    let upsert_body: std.meta.Expr = quote { $upsert::<$model, $patch_ty, $new_ty>($filter, $new) }
+    let find_and_update_body: std.meta.Expr = quote { $find_and_update::<$model, $patch_ty>($filter) }
     let insert_body: std.meta.Expr = quote { $insert::<$model, $new_ty>($filter) }
     let update_one: std.meta.Expr = quote { $update::<$model, $patch_ty>($filter, false) }
     let update_many: std.meta.Expr = quote { $update::<$model, $patch_ty>($filter, true) }
@@ -373,19 +383,24 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let delete_many: std.meta.Expr = quote { $delete::<$model>($filter, true) }
     let by_filter: Vec<std.meta.ParamSig> = [std.meta.ParamSig { name: "filter", ty: filter_ty, convention: .Read, attrs: [], refined: .None }]
     let by_new: Vec<std.meta.ParamSig> = [std.meta.ParamSig { name: "new", ty: new_ty, convention: .Read, attrs: [], refined: .None }]
+    let by_list: Vec<std.meta.ParamSig> = [std.meta.ParamSig { name: "new", ty: new_list, convention: .Read, attrs: [], refined: .None }]
+    let by_both: Vec<std.meta.ParamSig> = [by_filter[0].clone(), by_new[0].clone()]
     let mapping = codec(mut b, s, plan, model)?
     let name = std.meta.str_lit(mut b, collection)
     let find_body: std.meta.Expr = quote { $find::<$model>($filter) }
     let items: Vec<std.meta.Item> = [
         fields,
-        .Struct { name: "${owner}.New", fields: new },
+        .Struct { name: "${owner}.New", fields: new_items },
         .Struct { name: "${owner}.Patch", fields: patch },
         fields_fn,
         function("${owner}.spec", [], spec_ty, spec),
         function("${owner}.find", by_filter, find_ty, find_body),
         function("${owner}.insert", by_new, insert_ty, insert_body),
+        function("${owner}.insert_many", by_list, insert_many_ty, insert_many_body),
         function("${owner}.update_one", by_filter, update_ty, update_one),
         function("${owner}.update_many", by_filter, update_ty, update_many),
+        function("${owner}.upsert_one", by_both, update_ty, upsert_body),
+        function("${owner}.find_and_update", by_filter, find_and_update_ty, find_and_update_body),
         function("${owner}.delete_one", by_filter, delete_ty, delete_one),
         function("${owner}.delete_many", by_filter, delete_ty, delete_many),
         .Impl {

@@ -7,7 +7,9 @@ pub enum Command {
     Find(FindCommand),
     Count(CountCommand),
     Insert(InsertCommand),
+    InsertMany(InsertManyCommand),
     Update(UpdateCommand),
+    FindAndUpdate(FindAndUpdateCommand),
     Delete(DeleteCommand),
     Aggregate(AggregateCommand),
     ListIndexes(str),
@@ -16,12 +18,14 @@ pub enum Command {
 
 /// An answer that a test prepares for the [[Recorder]].
 pub enum Reply {
-    /// For `find`, `aggregate` and `list_indexes`.
+    /// For `find`, `aggregate` and `list_indexes`. For `find_and_update`, one document or none.
     Documents(Vec<bson.Document>),
     /// For `count`, and the number of deleted documents for `delete`.
     Count(u64),
-    /// For `insert`.
+    /// For `insert`, and for `insert_many` if it stored all documents.
     Inserted,
+    /// For an `insert_many` that stopped after `stored` documents.
+    InsertedSome { stored: u64, failure: StoreError },
     /// For `update`.
     Updated(UpdateCounts),
     /// For `create_index`.
@@ -41,7 +45,7 @@ pub service RecorderControl {
 priv struct Recording {
     priv replies: Vec<Reply> = [],
     priv sent: Vec<Command> = [],
-    priv ids: u8 = 0,
+    priv ids: u32 = 0,
 }
 
 priv fn new_recording() -> std.sync.Mutex<Recording> { std.sync.Mutex.new(Recording {}) }
@@ -75,7 +79,7 @@ pub layer Recorder: Store, RecorderControl {
             s.ids
         }
         let raw: [u8; 12] = [0u8; 12]
-        raw[11] = n
+        for i in 0..4u64 { raw[11 - i] = ((n >> (8 * i.to_u32())) & 0xff).to_u8() }
         bson.ObjectId.from_bytes(raw)
     }
 
@@ -93,9 +97,23 @@ pub layer Recorder: Store, RecorderControl {
         if !(answer(state, .Insert(c.clone()))? is .Inserted) { fail wrong_answer() }
     }
 
+    fn insert_many(c: InsertManyCommand) -> InsertManyResult fails { StoreError } {
+        match (answer(state, .InsertMany(c.clone()))?) {
+            .Inserted => InsertManyResult { stored: c.documents.len() },
+            .InsertedSome { stored, failure } => InsertManyResult { stored, failure: .Some(failure) },
+            _ => fail wrong_answer(),
+        }
+    }
+
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError } {
         let .Updated(counts) = answer(state, .Update(c.clone()))? else { fail wrong_answer() }
         counts
+    }
+
+    fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError } {
+        let .Documents(documents) = answer(state, .FindAndUpdate(c.clone()))? else { fail wrong_answer() }
+        if documents.len() > 1 { fail wrong_answer() }
+        documents.get_cloned(0)
     }
 
     fn delete(c: DeleteCommand) -> u64 fails { StoreError } {

@@ -1,0 +1,95 @@
+/// Upserts, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Nested, Eq, Show)
+struct Place { city: str, zip: Option<str>, visits: i64 = 0 }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "shops")
+struct Shop {
+    @typeo.Model(id)
+    id: typeo.Id<Shop>,
+    name: str,
+    @typeo.Model(min: 0)
+    stock: i64 = 0,
+    shelf: Stock = Stock(0),
+    tags: Vec<str> = [],
+    note: Option<str>,
+    place: Option<Place>,
+}
+
+/// The update that an upsert sends.
+priv fn sent_update(u: typeo.Update<Shop, Shop.Patch>) -> str needs { typeo.Store, typeo.RecorderControl } fails { typeo.Error } {
+    typeo.RecorderControl.reply(.Updated(typeo.UpdateCounts { matched: 0, modified: 0, inserted: 1 }))
+    assert u.run()?.inserted == 1
+    let sent = typeo.RecorderControl.sent()
+    if sent[sent.len() - 1] is .Update(c) && c.upsert && !c.many { c.update.to_json() } else { "" }
+}
+
+/// The field of the error of an upsert that must send nothing.
+priv fn wrong_field(u: typeo.Update<Shop, Shop.Patch>) -> str needs { typeo.Store, typeo.RecorderControl } {
+    let before = typeo.RecorderControl.sent().len()
+    let result = try u.run()
+    if typeo.RecorderControl.sent().len() != before { return "it was sent" }
+    if result is .Err(.Invalid { field, .. }) { field.clone() } else { "a different result" }
+}
+
+test "an upsert without steps inserts the full document" {
+    provide { typeo.Recorder } {
+        let f = Shop.fields()
+        let update = sent_update(Shop.upsert_one(f.name.eq("a"), .{ name: "a", note: .Some("n") }))?
+        assert update == r#"{"$setOnInsert":{"_id":{"$oid":"000000000000000000000001"},"name":"a","stock":0,"shelf":0,"tags":[],"note":"n"}}"#
+    }
+}
+
+test "a field that a step changes is not in the insert part" {
+    provide { typeo.Recorder } {
+        let f = Shop.fields()
+        let id: typeo.Id<Shop> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let u = Shop.upsert_one(f.id.eq(id), .{ name: "a", note: .Some("n") }).set(.{ name: .Set("b"), note: .Clear }).inc(f.stock, 2).push(f.tags, "x")
+        assert sent_update(u)? == r#"{"$set":{"name":"b"},"$unset":{"note":""},"$inc":{"stock":2},"$push":{"tags":"x"},"$setOnInsert":{"_id":{"$oid":"000000000000000000000000"},"shelf":0}}"#
+    }
+}
+
+test "a step on a nested field splits its struct" {
+    provide { typeo.Recorder } {
+        let (f, p) = (Shop.fields(), Place.fields())
+        let u = Shop.upsert_one(f.name.eq("a"), .{ name: "a", place: .Some(Place { city: "Lahore", zip: .None }) }).inc(f.place.at(p.visits), 1)
+        assert sent_update(u)?.contains(r#""note""#) == false
+        assert typeo.RecorderControl.sent()[0] is .Update(c) && c.update.to_json().ends_with(r#""tags":[],"place.city":"Lahore"}}"#)
+        assert wrong_field(Shop.upsert_one(f.name.eq("a"), .{ name: "a" }).inc(f.place.at(p.visits), 1)) == "place.visits"
+    }
+}
+
+test "an upsert that could store a different document is not sent" {
+    provide { typeo.Recorder } {
+        let (f, p) = (Shop.fields(), Place.fields())
+        let a = f.name.eq("a")
+        let id: typeo.Id<Shop> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let other: typeo.Id<Shop> = typeo.Id.parse("65f0c1a2b3c4d5e6f7a8b9c0")?
+        // The new value must be neutral for a step that adds to it.
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a", stock: 5 }).inc(f.stock, 1)) == "stock"
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a", tags: .Some(["x"]) }).push(f.tags, "y")) == "tags"
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a", tags: .Some(["x"]) }).add_to_set(f.tags, "y")) == "tags"
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a" }).pull(f.tags, "y")) == "tags"
+        // The rules apply to the new document.
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a", stock: -1 })) == "stock"
+        assert wrong_field(Shop.upsert_one(a, .{ name: "a" }).inc(f.stock, -1)) == "stock"
+        // MongoDB would copy these from the filter.
+        assert wrong_field(Shop.upsert_one(f.id.eq(id), .{ id: .Some(other), name: "a" })) == "_id"
+        assert wrong_field(Shop.upsert_one(a.and(f.note.eq("n")), .{ name: "a" })) == "note"
+        assert wrong_field(Shop.upsert_one(f.note.one_of(["n"]), .{ name: "a" })) == "note"
+        assert wrong_field(Shop.upsert_one(a.and(f.place.at(p.city).eq("Lahore")), .{ name: "a" })) == "place"
+        assert wrong_field(Shop.upsert_one(typeo.raw_filter(bson.doc().with("note", "n")), .{ name: "a" })) == "note"
+        assert wrong_field(Shop.upsert_one(typeo.raw_filter(bson.doc().with("place", bson.doc().with("city", "x"))), .{ name: "a" })) == "place"
+    }
+}
+
+test "a filter that MongoDB does not copy needs no value" {
+    provide { typeo.Recorder } {
+        let f = Shop.fields()
+        for filter in [f.note.ne("n"), f.note.is_missing(), f.note.eq("a").or(f.note.eq("b")), f.note.one_of(["a", "b"]), f.tags.has("x"), f.note.eq("a").not()] {
+            assert !sent_update(Shop.upsert_one(filter, .{ name: "a" }))?.is_empty()
+        }
+    }
+}

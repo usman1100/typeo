@@ -1,0 +1,4 @@
+// error: argument
+namespace cases
+
+pub fn find_and_update_without_filter() -> typeo.FindAndUpdate<Item, Item.Patch> from {} { Item.find_and_update() }
