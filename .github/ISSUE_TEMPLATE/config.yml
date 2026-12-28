@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/usman1100/typeo/security/advisories/new
+    about: Only the maintainer can see this report.
+  - name: Read the guides
+    url: https://github.com/usman1100/typeo#documentation
+    about: Models, reads, writes, transactions, errors and more.
