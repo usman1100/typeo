@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not released)
+## 0.1.0 (2026-12-28)
 
 The first version. It needs Blood 0.0.25, bson.blood 0.1.3 and mongo.blood 0.2.2. It is tested with
 MongoDB 7 and 8.
