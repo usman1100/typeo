@@ -1,0 +1,11 @@
+// error: needs a date
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "a")
+pub struct CreatedOnText {
+    @typeo.Model(id)
+    pub id: str,
+    @typeo.Model(created)
+    pub at: str,
+}

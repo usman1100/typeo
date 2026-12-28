@@ -8,10 +8,10 @@ Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](READM
 - **IDs:** [`Id`](#id), [`Id.from_raw`](#id-from-raw), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
 - **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
 - **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`raw_filter`](#raw-filter-fn)
-- **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.first`](#find-first), [`Find.count`](#find-count)
+- **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`PartAttrs`](#partattrs), [`Part`](#part), [`find_part`](#find-part-fn)
 - **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`upsert`](#upsert-fn)
 - **Rules:** [`Rule`](#rule), [`Limit`](#limit)
-- **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
+- **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`Date`](#date), [`expiring_index`](#expiring-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
 - **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
 - **Errors:** [`Error`](#error)
 - **The live layer:** [`Live`](#live)
@@ -34,6 +34,12 @@ pub struct ModelAttrs {
     pub unique: bool = false,
     /// On a field: an index that makes a search faster.
     pub index: bool = false,
+    /// On a date: an index that deletes the document this number of seconds after the date.
+    pub expires_after: i64 = 0,
+    /// On one date: typeo stores the time of the insert.
+    pub created: bool = false,
+    /// On one date: typeo stores the time of the insert, and of each update.
+    pub updated: bool = false,
     /// On a number: the smallest value that a write accepts.
     pub min: i64 = 0,
     /// On a number: the largest value that a write accepts.
@@ -56,6 +62,10 @@ pub trait Model {
     fn collection() -> str from {};
     /// The rules of all fields.
     fn rules() -> Vec<Rule> from {};
+    /// The name of the field that has the time of the insert. Empty if there is none.
+    fn created_field() -> str from {};
+    /// The name of the field that has the time of the last change. Empty if there is none.
+    fn updated_field() -> str from {};
     /// Checks the refined types of the fields that the document `v` has.
     fn check_refined(v: bson.Value) fails { bson.Error };
 }
@@ -80,8 +90,8 @@ The derive makes the BSON mapping and these items:
 
 - `Item.fields()`: a typed field for each field of the struct, for filters and sorts.
 - `Item.New`: the values for `Item.insert(new)` and `Item.insert_many([new])`. A field with a default can be left out, and so
-  can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
-- `Item.Patch`: the changes for `.set(patch)`, without the ID.
+  can an `Id` and a `created` or `updated` field, which typeo then makes. If the default is not a literal, the type is an `Option`.
+- `Item.Patch`: the changes for `.set(patch)`, without the ID and the `created` and `updated` fields.
 - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
 - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.upsert_one`, `Item.find_and_update`,
   `Item.delete_one` and `Item.delete_many`: each needs a filter. Use `typeo.every()` to select all documents.
@@ -432,19 +442,20 @@ The most documents that [`Find.all`](#find-all) returns without a limit.
 ### `Find`
 
 ```blood reference
-pub struct Find<M> {
+pub struct Find<M, R> {
     // private fields
 }
 ```
 
-A read of model `M`. Only `all`, `all_checked`, `first` and `count` go to the network.
+A read of model `M` that gives an `R` for each document: `M` itself, or a [`Part`](#part) of it. Only
+`all`, `all_checked`, `each`, `first` and `count` go to the network.
 
 <a id="find-fn"></a>
 
 ### `find`
 
 ```blood reference
-pub fn find<M>(filter: Filter<M>) -> Find<M> from {}
+pub fn find<M>(filter: Filter<M>) -> Find<M, M> from {}
 ```
 
 Starts a read. `Item.find(filter)` calls this.
@@ -454,7 +465,7 @@ Starts a read. `Item.find(filter)` calls this.
 ### `Find.sort`
 
 ```blood reference
-pub fn Find.sort<M>(move q: Find<M>, order: Order<M>) -> Find<M>
+pub fn Find.sort<M, R>(move q: Find<M, R>, order: Order<M>) -> Find<M, R>
 ```
 
 Adds a sort. The next call applies to documents that are equal in this one. A second sort on the
@@ -465,7 +476,7 @@ same field replaces the first.
 ### `Find.skip`
 
 ```blood reference
-pub fn Find.skip<M>(move q: Find<M>, n: u64) -> Find<M>
+pub fn Find.skip<M, R>(move q: Find<M, R>, n: u64) -> Find<M, R>
 ```
 
 Leaves out the first `n` documents. Use it with a sort.
@@ -475,7 +486,7 @@ Leaves out the first `n` documents. Use it with a sort.
 ### `Find.limit`
 
 ```blood reference
-pub fn Find.limit<M>(move q: Find<M>, n: u64) -> Find<M>
+pub fn Find.limit<M, R>(move q: Find<M, R>, n: u64) -> Find<M, R>
 ```
 
 Returns `n` documents or less. 0 returns no documents and sends nothing.
@@ -485,7 +496,7 @@ Returns `n` documents or less. 0 returns no documents and sends nothing.
 ### `Find.all`
 
 ```blood reference
-pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs
+pub fn Find.all<M: Model, R: bson.Decode>(q: Find<M, R>) -> Vec<R> from {} needs
 ```
 
 The documents that match. One document that does not fit the struct stops it with
@@ -526,18 +537,39 @@ A stored document that does not fit its struct.
 ### `Find.all_checked`
 
 ```blood reference
-pub fn Find.all_checked<M: Model + bson.Decode>(q: Find<M>) -> Checked<M> from {} needs
+pub fn Find.all_checked<M: Model, R: bson.Decode>(q: Find<M, R>) -> Checked<R> from {} needs
 ```
 
 As [`Find.all`](#find-all), but it reports the bad documents and does not stop. A report has the first
 problem of each document. Use it to repair old documents.
+
+<a id="find-each"></a>
+
+### `Find.each`
+
+```blood reference
+pub fn Find.each<M: Model, R: bson.Decode>(q: Find<M, R>, visit: R -> () from
+```
+
+Calls `visit` for each document that matches, in the order of the IDs. It has no maximum, and
+keeps only 1000 documents in memory. If `visit` fails, `each` stops with that error.
+
+```blood
+Item.find(typeo.every()).each { item => total += item.stock }?
+```
+
+It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
+be slow, and can change the documents: it never gets one two times. It does not see one state of
+the collection: it can miss a document that another user inserts during the read.
+
+It fails with [`Error.Invalid`](#error) if the read has a sort.
 
 <a id="find-first"></a>
 
 ### `Find.first`
 
 ```blood reference
-pub fn Find.first<M: Model + bson.Decode>(q: Find<M>) -> Option<M> from {} needs
+pub fn Find.first<M: Model, R: bson.Decode>(q: Find<M, R>) -> Option<R> from {} needs
 ```
 
 The first document that matches.
@@ -547,10 +579,63 @@ The first document that matches.
 ### `Find.count`
 
 ```blood reference
-pub fn Find.count<M: Model>(q: Find<M>) -> u64 needs
+pub fn Find.count<M: Model, R>(q: Find<M, R>) -> u64 needs
 ```
 
 The number of documents that `all` would return, without a maximum of its own.
+
+<a id="partattrs"></a>
+
+### `PartAttrs`
+
+```blood reference
+pub struct PartAttrs {
+    /// On one field, which is necessary: the ID of the document.
+    pub id: bool = false,
+}
+```
+
+What `@typeo.Part(..)` may set.
+
+<a id="part"></a>
+
+### `Part`
+
+```blood reference
+pub trait Part {
+    /// The names of the fields in MongoDB.
+    fn keys() -> Vec<str> from {};
+}
+```
+
+Some fields of a model. MongoDB sends only these fields.
+
+```blood
+@derive(typeo.Part)
+struct ItemName {
+    @typeo.Part(id)
+    id: typeo.Id<Item>,
+    name: str,
+}
+
+let names = ItemName.find(f.stock.lt(5)).sort(f.name.asc()).all()?
+```
+
+The type of the ID names the model. The filter and the sort use the fields of the model, also
+fields that the part does not have.
+
+Each field must have the name and the type of a field in the model. If the field has a default in
+the model, it needs one here too. If not, the build stops.
+
+<a id="find-part-fn"></a>
+
+### `find_part`
+
+```blood reference
+pub fn find_part<M: Model, R: Part>(filter: Filter<M>) -> Find<M, R> from {}
+```
+
+Starts a read of only the fields of `R`. `ItemName.find(filter)` calls this.
 
 ## Writes
 
@@ -1007,6 +1092,27 @@ pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {}
 An index that refuses a second document with the same values. MongoDB counts a missing field as
 a value here.
 
+<a id="date"></a>
+
+### `Date`
+
+```blood reference
+pub trait Date {}
+```
+
+Dates, which [`expiring_index`](#expiring-index-fn) can use.
+
+<a id="expiring-index-fn"></a>
+
+### `expiring_index`
+
+```blood reference
+pub fn expiring_index<M: Model, V: Date>(field: Field<M, V>, seconds: u64) -> Spec from {}
+```
+
+An index that deletes documents: MongoDB deletes a document `seconds` after the date in `field`,
+or up to some minutes later. A document that does not have the field stays.
+
 <a id="indexname"></a>
 
 ### `IndexName`
@@ -1206,6 +1312,8 @@ pub service RecorderControl {
     fn reply(answer: Reply)
     /// The commands, first one first.
     fn sent() -> Vec<Command>
+    /// Sets the time for `created` and `updated` fields. Before the first call, it is the start of 1970.
+    fn set_now(time: bson.DateTime)
 }
 ```
 
@@ -1251,6 +1359,8 @@ The failure of a [`Store`](#store) command. A query changes it into an [`Error`]
 pub struct FindCommand {
     pub collection: str,
     pub filter: bson.Document,
+    /// The fields to return, such as `{ name: 1 }`. Empty for all fields.
+    pub projection: bson.Document = bson.Document.new(),
     pub sort: bson.Document,
     pub skip: u64,
     /// The maximum number of documents. It is never 0.
@@ -1406,6 +1516,8 @@ pub struct IndexCommand {
     pub unique: bool,
     /// The index leaves out documents that do not have the field.
     pub sparse: bool,
+    /// MongoDB deletes a document this number of seconds after the date in the field.
+    pub expires_after: Option<u64> = .None,
 }
 ```
 
@@ -1419,6 +1531,8 @@ A new index.
 pub service Store {
     /// Makes an ID. This does not use the network.
     fn new_id() -> bson.ObjectId
+    /// The time for `created` and `updated` fields. This does not use the network.
+    fn now() -> bson.DateTime
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
     fn count(c: CountCommand) -> u64 fails { StoreError }
     fn insert(c: InsertCommand) fails { StoreError }

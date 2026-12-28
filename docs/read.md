@@ -13,6 +13,7 @@ let items = Item.find(f.stock.lt(5)).sort(f.name.asc()).limit(20).all()?
 | `.all()` | All selected documents |
 | `.first()` | The first one, or `.None` |
 | `.count()` | The number of selected documents |
+| `.each { item => .. }` | Calls your code for each document. See [Many documents](#many-documents) |
 | `.all_checked()` | The good documents, and a report of the bad ones. See [Change a model](change-a-model.md) |
 
 ## Compare
@@ -102,6 +103,62 @@ if !last.is_empty() {
 
 Without `.limit(n)`, `.all()` fails with `TooMany` if more than 1,000 documents match. It never cuts the result
 without telling you. If you need more, write the number: `.limit(50_000)`.
+
+## Many documents
+
+`.all()` keeps all documents in memory. `.each` keeps only 1,000 of them, so it can read a collection of any size:
+
+```blood
+let pieces: i64 = 0
+Item.find(f.grade.eq(.New)).each { item => pieces += item.stock }?
+```
+
+If your code fails, `.each` stops and fails with your error:
+
+```blood
+Item.find(typeo.every()).each { item => std.sys.Stdio.write_out("${item.sku};${item.stock}\n")? }?
+```
+
+- The order is the order of the IDs. With a `.sort()`, `.each` gives `Invalid`.
+- You can change the documents in your code. No document comes two times.
+- Your code can be slow: nothing stays open between two commands.
+- It does not see one state of the collection. If a different user inserts a document during the read, you possibly do not get it.
+- `.skip()` and `.limit()` work. At a `BadDocument`, it stops.
+
+## Some fields
+
+If you need only some fields, define a part of the model. MongoDB then sends only these fields.
+
+```blood
+@derive(typeo.Part)
+struct ItemStock {
+    @typeo.Part(id)
+    id: typeo.Id<Item>,
+    name: str,
+    stock: i64 = 0,
+}
+
+fn low_items() -> Vec<ItemStock> from {} needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    ItemStock.find(f.stock.lt(5).and(f.grade.eq(.New))).sort(f.sku.asc()).limit(20).all()?
+}
+```
+
+The type of the ID, `typeo.Id<Item>`, names the model. The filter and the sort use the fields of `Item`, also fields that the part
+does not have. All calls work: `.all()`, `.first()`, `.count()`, `.all_checked()` and `.each`.
+
+The build compares each field with the model. It must have the same name and the same type, and a default if the model has one:
+
+```blood error="no field"
+@derive(typeo.Part)
+struct WrongPart {
+    @typeo.Part(id)
+    id: typeo.Id<Item>,
+    nam: str,
+}
+```
+
+A part works only for a model whose ID is a `typeo.Id`.
 
 ## A filter sees the stored document
 

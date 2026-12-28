@@ -1,0 +1,111 @@
+/// Reads of many documents and of only some fields, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "notes")
+struct Note {
+    @typeo.Model(id)
+    id: typeo.Id<Note>,
+    title: str,
+    size: i64 = 0,
+    text: Option<str>,
+    shelf: Stock = Stock(1),
+}
+
+@derive(typeo.Part, Eq, Show)
+struct NoteTitle {
+    @typeo.Part(id)
+    note: typeo.Id<Note>,
+    title: str,
+    size: i64 = 0,
+    shelf: Stock = Stock(1),
+}
+
+@derive(Show)
+struct Enough { at: str }
+
+/// Documents with the IDs from `first`.
+priv fn notes(first: u64, n: u64) -> typeo.Reply fails { bson.Error } {
+    let out: Vec<bson.Document> = []
+    for i in first..first + n { out.push(bson.doc().with("_id", bson.ObjectId.parse("65f0c1a2b3c4d5e6f7${100_000 + i}")?).with("title", "n$i")) }
+    .Documents(out)
+}
+
+test "a part reads only its fields" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(notes(0, 1)?)
+        let f = Note.fields()
+        let titles = NoteTitle.find(f.text.eq("x")).sort(f.text.asc()).limit(5).all()?
+        assert titles.len() == 1 && titles[0].title == "n0" && titles[0].size == 0 && titles[0].shelf == Stock(1)
+        assert titles[0].note.to_hex() == "65f0c1a2b3c4d5e6f7100000"
+        assert typeo.RecorderControl.sent()[0] is .Find(c) && c.collection == "notes" && c.limit == 5
+        assert typeo.RecorderControl.sent()[0] is .Find(c) && c.projection.to_json() == r#"{"_id":1,"title":1,"size":1,"shelf":1}"#
+    }
+}
+
+test "a full read has no projection, and a part has all kinds of reads" {
+    provide { typeo.Recorder } {
+        for _i in 0..3 { typeo.RecorderControl.reply(notes(0, 1)?) }
+        typeo.RecorderControl.reply(.Count(4))
+        Note.find(typeo.every()).first()?
+        assert typeo.RecorderControl.sent()[0] is .Find(c) && c.projection.is_empty()
+        assert NoteTitle.find(typeo.every()).first()? is .Some(_)
+        assert NoteTitle.find(typeo.every()).all_checked()?.good.len() == 1
+        assert NoteTitle.find(typeo.every()).count()? == 4
+    }
+}
+
+test "each reads pages, and continues after the last ID" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(notes(0, 1000)?)
+        typeo.RecorderControl.reply(notes(1000, 3)?)
+        let (seen, last): (u64, str) = (0, "")
+        Note.find(Note.fields().size.gt(1)).skip(7).each { n =>
+            seen += 1
+            last = n.title.clone()
+        }?
+        assert seen == 1003 && last == "n1002"
+        let sent = typeo.RecorderControl.sent()
+        assert sent.len() == 2
+        assert sent[0] is .Find(c) && c.filter.to_json() == r#"{"size":{"$gt":1}}"# && c.sort.to_json() == r#"{"_id":1}"# && c.limit == 1000 && c.skip == 7
+        assert sent[1] is .Find(c) && c.filter.to_json() == r#"{"$and":[{"size":{"$gt":1}},{"$expr":{"$gt":["$_id",{"$literal":{"$oid":"65f0c1a2b3c4d5e6f7100999"}}]}}]}"# && c.skip == 0
+    }
+}
+
+test "each keeps a limit, also at the end of a page" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(notes(0, 1000)?)
+        typeo.RecorderControl.reply(notes(1000, 500)?)
+        typeo.RecorderControl.reply(notes(0, 1000)?)
+        let seen: u64 = 0
+        NoteTitle.find(typeo.every()).limit(1500).each { _n => seen += 1 }?
+        assert seen == 1500
+        assert typeo.RecorderControl.sent()[1] is .Find(c) && c.limit == 500 && !c.projection.is_empty()
+        Note.find(typeo.every()).limit(1000).each { _n => seen += 1 }?
+        Note.find(typeo.every()).limit(0).each { _n => seen += 1 }?
+        assert seen == 2500 && typeo.RecorderControl.sent().len() == 3
+    }
+}
+
+test "each stops at an error of the caller, a bad document or a sort" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(notes(0, 1000)?)
+        let seen: u64 = 0
+        let found = ""
+        try {
+            Note.find(typeo.every()).each { n =>
+                seen += 1
+                if n.title == "n2" { fail Enough { at: n.title.clone() } }
+            }?
+        } catch {
+            Enough { at } => { found = at.clone() },
+            _ => ?,
+        }
+        assert found == "n2" && seen == 3 && typeo.RecorderControl.sent().len() == 1
+
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", bson.ObjectId.ZERO)]))
+        assert (try Note.find(typeo.every()).each { _n => seen += 1 }) is .Err(.BadDocument { path, .. }) && path == "title"
+        assert (try Note.find(typeo.every()).sort(Note.fields().title.asc()).each { _n => seen += 1 }) is .Err(.Invalid { field, .. }) && field == "title"
+        assert seen == 3 && typeo.RecorderControl.sent().len() == 2
+    }
+}

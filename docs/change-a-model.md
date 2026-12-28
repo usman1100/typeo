@@ -65,6 +65,8 @@ let checked = Item.find(typeo.every()).limit(10_000).all_checked()?
 for b in checked.bad { std.sys.Stdio.write_out("${b.id}: ${b.path}: ${b.problem}\n")? }
 ```
 
+For a collection of any size, `Item.find(typeo.every()).each { _item => }` keeps little in memory, but it stops at the first bad document.
+
 - `id` is the `_id` as text.
 - `path` is the field, such as `address.city`, or `lines.0.pieces` for the first element of an array.
 - `problem` is a sentence for a log.

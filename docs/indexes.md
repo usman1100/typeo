@@ -23,6 +23,32 @@ let one_name_per_city = typeo.unique_index([c.address.at(a.city).asc(), c.name.a
 
 Fields of two models in one index stop the build.
 
+## Delete old documents
+
+`expires_after` on a date field makes an index that deletes documents. MongoDB deletes a document when its date is older than this
+number of seconds:
+
+```blood
+@derive(typeo.Model)
+@typeo.Model(collection: "logins")
+pub struct Login {
+    @typeo.Model(id)
+    pub id: typeo.Id<Login>,
+    pub name: str,
+    @typeo.Model(created, expires_after: 86_400)
+    pub made_at: std.time.Timestamp,
+}
+```
+
+With `expires_after: 0`, the field has the time at which the document must go. For a nested field, use
+`typeo.expiring_index(field, seconds)`.
+
+> **MongoDB starts to delete when `sync_indexes` makes the index.** It then also deletes the old documents that are already there.
+
+- MongoDB looks for old documents each minute, so a document can stay a little longer.
+- A document that does not have the field stays.
+- If you change the number of seconds, the report has the index in `different`. Replace it: see below.
+
 ## The report
 
 `sync_indexes` makes the missing indexes. It never changes or deletes an index.

@@ -1,4 +1,4 @@
 // error: argument
 namespace cases
 
-pub fn no_filter() -> typeo.Find<Item> from {} { Item.find() }
+pub fn no_filter() -> typeo.Find<Item, Item> from {} { Item.find() }

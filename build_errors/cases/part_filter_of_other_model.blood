@@ -1,0 +1,11 @@
+// error: type_mismatch
+namespace cases
+
+@derive(typeo.Part)
+pub struct ItemName {
+    @typeo.Part(id)
+    pub id: typeo.Id<Item>,
+    pub name: str,
+}
+
+pub fn part_filter_of_other_model() -> typeo.Find<Item, ItemName> from {} { ItemName.find(Order.fields().total.gt(1)) }

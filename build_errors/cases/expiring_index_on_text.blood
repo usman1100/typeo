@@ -1,0 +1,4 @@
+// error: Date
+namespace cases
+
+pub fn expiring_index_on_text() -> typeo.Spec from {} { typeo.expiring_index(Item.fields().name, 60) }

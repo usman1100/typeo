@@ -1,0 +1,9 @@
+// error: has no field `nam`
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartUnknownField {
+    @typeo.Part(id)
+    pub id: typeo.Id<Item>,
+    pub nam: str,
+}

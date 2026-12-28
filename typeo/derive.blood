@@ -15,6 +15,9 @@ priv struct Planned {
     priv rules: Vec<(str, i64)>,
     priv unique: bool,
     priv index: bool,
+    priv expires_after: Option<i64>,
+    priv created: bool,
+    priv updated: bool,
 }
 
 priv fn refuse(field: str, reason: str) -> std.meta.Refused {
@@ -23,7 +26,7 @@ priv fn refuse(field: str, reason: str) -> std.meta.Refused {
 
 priv fn collection_of(s: std.meta.Schema) -> str fails { std.meta.Refused } {
     let attrs = std.meta.def_attrs(s, s.target)
-    for key in ["id", "unique", "index", "min", "max", "min_len", "max_len"] {
+    for key in ["id", "unique", "index", "expires_after", "created", "updated", "min", "max", "min_len", "max_len"] {
         if std.meta.has_attr(attrs, key)? { fail refuse("", "`${key}` goes on a field, not on the struct") }
     }
     let name = std.meta.attr_str(attrs, "collection", "")?
@@ -37,6 +40,16 @@ priv fn collection_of(s: std.meta.Schema) -> str fails { std.meta.Refused } {
 priv fn is_refined(s: std.meta.Schema, t: std.meta.Ty) -> bool {
     match std.meta.ty_node(s, t) {
         .Named { def, .. } => std.meta.def_info(s, def).shape is .Refined { .. },
+        _ => false,
+    }
+}
+
+priv fn is_date(s: std.meta.Schema, t: std.meta.Ty) -> bool {
+    match std.meta.ty_node(s, t) {
+        .Named { def, .. } => {
+            let path = std.meta.def_info(s, def).path
+            path == "std.time.Timestamp" || path == "bson.DateTime"
+        },
         _ => false,
     }
 }
@@ -75,12 +88,12 @@ priv fn rules_of(s: std.meta.Schema, f: std.meta.Field, value: std.meta.Ty) -> V
     out
 }
 
-/// `derive` is `typeo.Model` or `typeo.Nested`. A nested struct has no ID.
+/// `derive` is `typeo.Model`, `typeo.Part` or `typeo.Nested`. A nested struct has no ID.
 priv fn planned_fields(s: std.meta.Schema, derive: str) -> Vec<Planned> fails { std.meta.Refused } {
     let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "${derive} needs a struct") }
     if std.meta.is_positional(fields) { fail refuse("", "${derive} needs named fields") }
     let out: Vec<Planned> = []
-    let ids: u64 = 0
+    let (ids, created_fields, updated_fields): (u64, u64, u64) = (0, 0, 0)
     for f in fields {
         if std.meta.has_attr(f.attrs, "collection")? { fail refuse(f.name, "`collection` goes on the struct, not on a field") }
         let is_id = std.meta.attr_bool(f.attrs, "id")?
@@ -88,13 +101,24 @@ priv fn planned_fields(s: std.meta.Schema, derive: str) -> Vec<Planned> fails { 
         let (unique, index) = (std.meta.attr_bool(f.attrs, "unique")?, std.meta.attr_bool(f.attrs, "index")?)
         if is_id && (unique || index) { fail refuse(f.name, "the ID always has a unique index") }
         if unique && index { fail refuse(f.name, "`unique` also makes an index, so remove `index`") }
-        if derive == "typeo.Model" && !is_id && f.name == "_id" { fail refuse(f.name, "mark this field with `@typeo.Model(id)`") }
+        if derive != "typeo.Nested" && !is_id && f.name == "_id" { fail refuse(f.name, "mark this field with `@${derive}(id)`") }
         let inner = std.meta.instance_item(s, f.ty, "std.Option")
         if is_id && inner is .Some(_) { fail refuse(f.name, "the ID cannot be optional") }
         if inner is .Some(t) && is_refined(s, t) {
             fail refuse(f.name, "${derive} does not support an optional refined type: use its base type in the option")
         }
         let value = if f.refined is .Some(r) { r.base } else { inner ?? f.ty }
+        let (created, updated) = (std.meta.attr_bool(f.attrs, "created")?, std.meta.attr_bool(f.attrs, "updated")?)
+        let expires = std.meta.has_attr(f.attrs, "expires_after")?
+        for (on, key) in [(created, "created"), (updated, "updated"), (expires, "expires_after")] {
+            if on && !is_date(s, value) { fail refuse(f.name, "`${key}` needs a date: `std.time.Timestamp` or `bson.DateTime`") }
+        }
+        if created && updated { fail refuse(f.name, "use one field for `created` and one for `updated`") }
+        if created { created_fields += 1 }
+        if updated { updated_fields += 1 }
+        let seconds = std.meta.attr_int(f.attrs, "expires_after", 0)?
+        if expires && (unique || index) { fail refuse(f.name, "`expires_after` also makes an index, so remove the other one") }
+        if seconds < 0 || seconds > 2_147_483_647 { fail refuse(f.name, "`expires_after` is a number of seconds from 0 to 2147483647") }
         out.push(Planned {
             field: f.clone(),
             key: if is_id { "_id" } else { f.name.clone() },
@@ -105,9 +129,13 @@ priv fn planned_fields(s: std.meta.Schema, derive: str) -> Vec<Planned> fails { 
             rules: rules_of(s, f, value)?,
             unique,
             index,
+            expires_after: if expires { .Some(seconds) } else { .None },
+            created,
+            updated,
         })
     }
-    if derive == "typeo.Model" && ids != 1 { fail refuse("", "mark exactly one field with `@typeo.Model(id)`") }
+    if derive != "typeo.Nested" && ids != 1 { fail refuse("", "mark exactly one field with `@${derive}(id)`") }
+    if created_fields > 1 || updated_fields > 1 { fail refuse("", "mark one field or none with `created`, and one or none with `updated`") }
     out
 }
 
@@ -129,7 +157,7 @@ priv fn read_refined(mut b: std.meta.Builder, s: std.meta.Schema, p: Planned, r:
 }
 
 /// A field of `New` that the user can leave out, but that has no literal default.
-priv fn new_is_option(p: Planned) -> bool { p.optional || p.generated || p.field.default is .Computed }
+priv fn new_is_option(p: Planned) -> bool { p.optional || p.generated || p.created || p.updated || p.field.default is .Computed }
 
 /// Writes a struct as a document. `new` is true for `Item.New`, where more fields are optional.
 priv fn encode_body(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Planned>, new: bool) -> std.meta.Expr fails { std.meta.Refused } {
@@ -214,7 +242,7 @@ priv fn patch_fields(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Plan
     let optional_change = std.meta.declared_use(s, "typeo.OptionalChange")?
     let out: Vec<std.meta.StructField> = []
     for p in plan {
-        if p.is_id { continue }
+        if p.is_id || p.created || p.updated { continue }
         let def = if p.optional { optional_change } else { change }
         let ty = std.meta.push_ty(mut b, .Named { def, args: [p.value] })
         out.push(std.meta.StructField { name: p.field.name.clone(), ty, default: .Some(unit_of(mut b, def, p.value, "Unchanged")) })
@@ -228,7 +256,7 @@ priv fn changes_body(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Plan
     let optional = std.meta.declared_use(s, "typeo.FieldChange.derived_optional")?
     let out: Vec<std.meta.Expr> = []
     for p in plan {
-        if p.is_id { continue }
+        if p.is_id || p.created || p.updated { continue }
         let key = p.key.clone()
         let make = if p.optional { optional } else { plain }
         out.push(quote { $make::<$(p.value)>($key, $x.$(p.field.name)) })
@@ -278,7 +306,7 @@ priv fn check_contained(s: std.meta.Schema) fails { std.meta.Refused } {
         if i == s.target.id { continue }
         let .Struct { fields, .. } = s.defs[i].shape else { continue }
         for f in fields {
-            for key in ["unique", "index", "min", "max", "min_len", "max_len"] {
+            for key in ["unique", "index", "expires_after", "created", "updated", "min", "max", "min_len", "max_len"] {
                 if std.meta.has_attr(f.attrs, key)? {
                     fail refuse("", "`${key}` on `${s.defs[i].name}.${f.name}` has no effect in a nested struct: use a refined type or `typeo.index`")
                 }
@@ -326,8 +354,13 @@ priv fn codec(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Planned>, o
 priv fn spec_body(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Planned>, model: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
     let spec = std.meta.declared_use(s, "typeo.Spec.derived")?
     let define = std.meta.declared_use(s, "typeo.IndexDefinition.derived")?
+    let define_expiring = std.meta.declared_use(s, "typeo.IndexDefinition.derived_expiring")?
     let out: Vec<std.meta.Expr> = []
     for p in plan {
+        if p.expires_after is .Some(n) {
+            let seconds = std.meta.push_expr(mut b, .Lit { lit: .I64 { value: n } })
+            out.push(quote { $define_expiring($(p.key), $seconds) })
+        }
         if !p.unique && !p.index { continue }
         let kind = if p.index { "index" } else if p.optional { "unique_optional" } else { "unique" }
         out.push(quote { $define($(p.key), $kind) })
@@ -350,7 +383,7 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let spec_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Spec")?, args: [] })
     let spec = spec_body(mut b, s, plan, model)?
     let filter_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Filter")?, args: [model] })
-    let find_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Find")?, args: [model] })
+    let find_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Find")?, args: [model, model] })
     let filter = std.meta.param(mut b, 0u32)
     let encode_new = encode_body(mut b, s, plan, true)?
     let changes = changes_body(mut b, s, plan)?
@@ -387,6 +420,13 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let by_both: Vec<std.meta.ParamSig> = [by_filter[0].clone(), by_new[0].clone()]
     let mapping = codec(mut b, s, plan, model)?
     let name = std.meta.str_lit(mut b, collection)
+    let (created, updated) = ("", "")
+    for p in plan {
+        if p.created { created = p.key.clone() }
+        if p.updated { updated = p.key.clone() }
+    }
+    let created_name = std.meta.str_lit(mut b, created)
+    let updated_name = std.meta.str_lit(mut b, updated)
     let find_body: std.meta.Expr = quote { $find::<$model>($filter) }
     let items: Vec<std.meta.Item> = [
         fields,
@@ -409,6 +449,8 @@ priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
             fns: [
                 std.meta.ImplFn { name: "collection", overflow: .Default, body: name },
                 std.meta.ImplFn { name: "rules", overflow: .Default, body: rules },
+                std.meta.ImplFn { name: "created_field", overflow: .Default, body: created_name },
+                std.meta.ImplFn { name: "updated_field", overflow: .Default, body: updated_name },
                 std.meta.ImplFn { name: "check_refined", overflow: .Default, body: check_refined },
             ],
         },
@@ -433,6 +475,85 @@ priv fn plan_nested(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     std.meta.items(b, items)
 }
 
+/// The model that the ID of a part names.
+priv fn model_of(s: std.meta.Schema, id: Planned) -> (std.meta.Def, std.meta.Ty) fails { std.meta.Refused } {
+    let hint = "the ID of a part has the type `typeo.Id<Item>`, where `Item` is the model"
+    let .Some(model) = std.meta.instance_item(s, id.field.ty, "typeo.Id") else { fail refuse(id.field.name, hint) }
+    let .Named { def, .. } = std.meta.ty_node(s, model) else { fail refuse(id.field.name, hint) }
+    (def, model)
+}
+
+priv fn same_literal(a: std.meta.Literal, b: std.meta.Literal) -> bool {
+    match (a, b) {
+        (.Unit, .Unit) => true,
+        (.Bool { value: x }, .Bool { value: y }) => x == y,
+        (.U8 { value: x }, .U8 { value: y }) => x == y,
+        (.U16 { value: x }, .U16 { value: y }) => x == y,
+        (.U32 { value: x }, .U32 { value: y }) => x == y,
+        (.U64 { value: x }, .U64 { value: y }) => x == y,
+        (.I8 { value: x }, .I8 { value: y }) => x == y,
+        (.I16 { value: x }, .I16 { value: y }) => x == y,
+        (.I32 { value: x }, .I32 { value: y }) => x == y,
+        (.I64 { value: x }, .I64 { value: y }) => x == y,
+        (.F32 { bits: x }, .F32 { bits: y }) => x == y,
+        (.F64 { bits: x }, .F64 { bits: y }) => x == y,
+        (.Float { bits: x }, .Float { bits: y }) => x == y,
+        (.Char { code: x }, .Char { code: y }) => x == y,
+        (.Str { value: x }, .Str { value: y }) => x == y,
+        (.Int { high: h, low: l }, .Int { high: m, low: n }) => h == m && l == n,
+        _ => false,
+    }
+}
+
+/// Compares the fields of a part with the fields of its model.
+priv fn check_part(s: std.meta.Schema, plan: Vec<Planned>, model: std.meta.Def) fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, model)
+    let .Struct { fields, .. } = info.shape else { fail refuse("", "`${info.name}` is not a model") }
+    for p in plan {
+        if p.is_id { continue }
+        let name = p.field.name
+        let same: Option<std.meta.Field> = .None
+        for f in fields { if f.name == name { same = .Some(f.clone()) } }
+        let .Some(f) = same else { fail refuse(name, "the model `${info.name}` has no field `${name}`") }
+        if f.ty.id != p.field.ty.id { fail refuse(name, "`${name}` has a different type in the model `${info.name}`") }
+        if p.field.default is .Required && !(f.default is .Required) {
+            fail refuse(name, "`${name}` has a default in the model `${info.name}`, so it needs the same default here")
+        }
+        if p.field.default is .Literal { value: mine } && f.default is .Literal { value: other } && !same_literal(mine, other) {
+            fail refuse(name, "`${name}` has a different default in the model `${info.name}`")
+        }
+    }
+}
+
+/// A part of a model: the BSON mapping, and `find` with a filter for the model.
+priv fn plan_part(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    std.meta.check_target_non_generic(s, "typeo.Part")?
+    let plan = planned_fields(s, "typeo.Part")?
+    let id = plan[0].clone()
+    for p in plan { if p.is_id { id = p.clone() } }
+    let (model_def, model) = model_of(s, id)?
+    check_part(s, plan, model_def)?
+    let owner = std.meta.def_info(s, s.target).name
+    let b = std.meta.builder(s)
+    let part = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let find = std.meta.declared_use(s, "typeo.find_part")?
+    let filter_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Filter")?, args: [model] })
+    let find_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Find")?, args: [model, part] })
+    let filter = std.meta.param(mut b, 0u32)
+    let body: std.meta.Expr = quote { $find::<$model, $part>($filter) }
+    let by_filter: Vec<std.meta.ParamSig> = [std.meta.ParamSig { name: "filter", ty: filter_ty, convention: .Read, attrs: [], refined: .None }]
+    let names: Vec<std.meta.Expr> = []
+    for p in plan { names.push(std.meta.str_lit(mut b, p.key)) }
+    let keys: std.meta.Expr = quote { [..$names] }
+    let items: Vec<std.meta.Item> = [
+        function("${owner}.find", by_filter, find_ty, body),
+        .Impl { trait_def: s.trait_def, self_type: part, fns: [std.meta.ImplFn { name: "keys", overflow: .Default, body: keys }] },
+    ]
+    for m in codec(mut b, s, plan, part)? { items.push(m.clone()) }
+    std.meta.items(b, items)
+}
+
 @budget(max_steps: 4000000)
 pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
     try { plan_model(s)? } catch {
@@ -443,6 +564,13 @@ pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
 @budget(max_steps: 4000000)
 pub fn derive_nested(s: std.meta.Schema) -> std.meta.DerivePlan {
     try { plan_nested(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_part(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan_part(s)? } catch {
         std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
     }
 }

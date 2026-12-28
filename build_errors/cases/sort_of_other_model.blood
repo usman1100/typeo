@@ -1,4 +1,4 @@
 // error: type_mismatch
 namespace cases
 
-pub fn sort_of_other_model() -> typeo.Find<Item> from {} { Item.find(typeo.every()).sort(Order.fields().total.asc()) }
+pub fn sort_of_other_model() -> typeo.Find<Item, Item> from {} { Item.find(typeo.every()).sort(Order.fields().total.asc()) }

@@ -46,10 +46,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.2.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.3.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.2.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.3.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -139,6 +139,10 @@ Item.update_one(f.sku.eq("B-10")).set(.{ name: .Set("Bolt M6"), note: .Clear }).
 // Insert the item if it is not there, or change the one that is.
 Item.upsert_one(f.sku.eq("N-10"), .{ sku: "N-10", name: "Nut" }).inc(f.stock, 5).run()?
 
+// Read any number of documents, without all of them in memory.
+let pieces: i64 = 0
+Item.find(f.stock.gt(0)).each { item => pieces += item.stock }?
+
 // Indexes come from the model.
 let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stock.desc()])])?
 ```
@@ -146,6 +150,8 @@ let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stoc
 - **Visible network calls.** Only a function with `needs { typeo.Store }` can use the database.
 - **Checks before a write.** A value that breaks a rule, such as `min: 0`, is not sent.
 - **Clear reports about old documents.** `.all_checked()` lists each document that does not fit the struct.
+- **Reads of some fields.** A `typeo.Part` is checked against its model.
+- **Times.** typeo stores the time of the insert and of the last update, and MongoDB can delete old documents.
 - **Tests without a server.** `typeo.Recorder` records each command.
 - **The driver stays in reach.** Use raw BSON, or mongo.blood directly, for all other cases.
 

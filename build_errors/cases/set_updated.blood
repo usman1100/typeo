@@ -1,0 +1,13 @@
+// error: at
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "a")
+pub struct Timed {
+    @typeo.Model(id)
+    pub id: str,
+    @typeo.Model(updated)
+    pub at: bson.DateTime,
+}
+
+pub fn set_updated(t: bson.DateTime) -> typeo.Update<Timed, Timed.Patch> from {} { Timed.update_one(typeo.every()).set(.{ at: .Set(t) }) }

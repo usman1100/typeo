@@ -60,10 +60,13 @@ pub struct Customer {
 | `id` | one field | MongoDB stores the field as `_id`. Necessary |
 | `unique` | a field | An index that refuses a second document with the same value |
 | `index` | a field | An index that makes a search faster |
+| `expires_after: 3600` | a date | An index that deletes the document this number of seconds after the date. See [Indexes](indexes.md#delete-old-documents) |
+| `created` | one date | typeo stores the time of the insert. See [Times](#times) |
+| `updated` | one date | typeo stores the time of the insert and of each update |
 | `min: 0`, `max: 100` | a number | The smallest and the largest value |
 | `min_len: 1`, `max_len: 20` | text | The fewest and the most characters |
 
-`unique` and `index` do nothing until you call [`typeo.sync_indexes`](indexes.md). An attribute that cannot
+`unique`, `index` and `expires_after` do nothing until you call [`typeo.sync_indexes`](indexes.md). An attribute that cannot
 work, such as `min` on text, stops the build.
 
 ## The ID
@@ -130,6 +133,35 @@ An insert and an update take the base type, here `percent: 20`, so a bad value g
 stop the program. A stored document that breaks the rule gives `BadDocument`.
 
 An optional refined field, such as `Option<Percent>`, stops the build.
+
+## Times
+
+```blood
+@derive(typeo.Model)
+@typeo.Model(collection: "visits")
+pub struct Visit {
+    @typeo.Model(id)
+    pub id: typeo.Id<Visit>,
+    pub page: str,
+    @typeo.Model(created)
+    pub made_at: std.time.Timestamp,
+    @typeo.Model(updated)
+    pub changed_at: std.time.Timestamp,
+}
+```
+
+`Visit.insert(.{ page: "home" })` stores the time in both fields. Each update with a step stores it in `changed_at`, also
+`update_many`, `upsert_one` and `find_and_update`.
+
+- The type is `std.time.Timestamp` or `bson.DateTime`, or an option of it. MongoDB keeps milliseconds.
+- The time comes from the clock of your program, not of the server.
+- In an insert, you can give a time, for example to import old data: `made_at: .Some(time)`.
+- `.set()` cannot change these fields.
+- `UpdateCounts.modified` counts each selected document, because `changed_at` changes.
+- A change through the driver does not store the time.
+
+To add these fields to a collection that has documents, use an option first. See
+[Change a model](change-a-model.md#add-a-necessary-field).
 
 ## Nested structs
 

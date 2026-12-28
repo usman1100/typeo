@@ -1,0 +1,76 @@
+/// The `created`, `updated` and `expires_after` fields, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "logins")
+struct Login {
+    @typeo.Model(id)
+    id: typeo.Id<Login>,
+    name: str,
+    count: i64 = 0,
+    @typeo.Model(created, expires_after: 3600)
+    made_at: std.time.Timestamp,
+    @typeo.Model(updated)
+    seen_at: Option<bson.DateTime>,
+}
+
+priv fn at(ms: i64) -> bson.DateTime { bson.DateTime.from_millis(ms) }
+
+test "an insert stores both times, and keeps a time that the user gives" {
+    provide { typeo.Recorder } {
+        for _i in 0..2 { typeo.RecorderControl.reply(.Inserted) }
+        typeo.RecorderControl.set_now(at(5000))
+        let made = Login.insert(.{ name: "a" }).run()?
+        assert bson.DateTime.from_time(made.made_at) == at(5000) && made.seen_at == .Some(at(5000))
+        let old = Login.insert(.{ name: "b", seen_at: .Some(at(1)) }).run()?
+        assert bson.DateTime.from_time(old.made_at) == at(5000) && old.seen_at == .Some(at(1))
+    }
+}
+
+test "each update with a step changes only the updated time" {
+    provide { typeo.Recorder } {
+        for _i in 0..3 { typeo.RecorderControl.reply(.Updated(typeo.UpdateCounts { matched: 1, modified: 1 })) }
+        typeo.RecorderControl.reply(.Documents([]))
+        typeo.RecorderControl.set_now(at(7000))
+        let f = Login.fields()
+        let a = f.name.eq("a")
+        Login.update_many(a).inc(f.count, 1).run()?
+        Login.upsert_one(a, .{ name: "a" }).inc(f.count, 1).run()?
+        Login.upsert_one(a, .{ name: "a" }).run()?
+        Login.find_and_update(a).set(.{ name: .Set("b") }).run()?
+        let sent = typeo.RecorderControl.sent()
+        let updates = [if c is .Update(u) { u.update.clone() } else { bson.doc() } for c in sent]
+        let set = bson.doc().with("seen_at", at(7000))
+        assert updates[0] == bson.doc().with(r"$set", set).with(r"$inc", bson.doc().with("count", 1i64))
+        let part = updates[1].get<bson.Document>(r"$setOnInsert")?
+        assert updates[1].get<bson.Document>(r"$set")? == set
+        assert part.get<bson.DateTime>("made_at")? == at(7000) && !part.contains("seen_at") && !part.contains("count")
+        // Without a step, a document that matches stays the same.
+        assert !updates[2].contains(r"$set") && updates[2].get<bson.Document>(r"$setOnInsert")?.contains("seen_at")
+        assert sent[3] is .FindAndUpdate(c) && c.update == bson.doc().with(r"$set", bson.doc().with("name", "b").with("seen_at", at(7000)))
+        assert (try Login.update_one(a).run()) is .Err(.Invalid { .. })
+    }
+}
+
+test "sync makes an expiring index, and compares its time" {
+    provide { typeo.Recorder } {
+        let f = Login.fields()
+        let listed_ttl = bson.doc().with("v", 2i32).with("key", bson.doc().with("made_at", 1i32)).with("name", "made_at_1")
+        typeo.RecorderControl.reply(.Documents([]))
+        typeo.RecorderControl.reply(.IndexCreated)
+        typeo.RecorderControl.reply(.IndexCreated)
+        let r = typeo.sync_indexes([Login.spec(), typeo.expiring_index(f.seen_at, 0)])?
+        assert r.created.len() == 2
+        let sent = typeo.RecorderControl.sent()
+        assert sent[1] is .CreateIndex(c) && c.expires_after == .Some(3600) && c.keys.to_json() == r#"{"made_at":1}"#
+        assert sent[2] is .CreateIndex(c) && c.expires_after == .Some(0)
+
+        typeo.RecorderControl.reply(.Documents([listed_ttl.clone().with("expireAfterSeconds", 3600.0f64)]))
+        assert typeo.sync_indexes([Login.spec()])?.different.is_empty()
+        typeo.RecorderControl.reply(.Documents([listed_ttl.clone().with("expireAfterSeconds", 60i32)]))
+        assert typeo.sync_indexes([Login.spec()])?.different.len() == 1
+        typeo.RecorderControl.reply(.Documents([listed_ttl]))
+        assert typeo.sync_indexes([Login.spec()])?.different.len() == 1
+        assert (try typeo.sync_indexes([typeo.expiring_index(f.seen_at, 3_000_000_000)])) is .Err(.Invalid { .. })
+    }
+}

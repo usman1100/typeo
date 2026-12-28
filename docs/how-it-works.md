@@ -39,6 +39,15 @@ blood show --expanded shop.Item
 
 The generated code has only data and calls. All logic is in usual functions in `typeo/`, which have tests.
 
+`@derive(typeo.Part)` makes `find` and the BSON mapping. The derive sees the fields of the model through the type of the ID, and
+compares them.
+
+## How `.each` reads
+
+`.each` does not keep a cursor of MongoDB. It sends one `find` for each 1,000 documents, in the order of the IDs, and each one starts
+after the last ID of the one before. The index of `_id` makes this fast. If the filter selects few documents of a large
+collection, an index on its fields helps, as for each read.
+
 ## How the build finds errors
 
 A `Field<Item, i64>` knows its model and its value type. `f.stock.lt(5)` gives a `Filter<Item>`, and `Item.find` accepts only that. So a

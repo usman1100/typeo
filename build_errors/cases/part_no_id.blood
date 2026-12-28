@@ -1,0 +1,7 @@
+// error: exactly one field
+namespace cases
+
+@derive(typeo.Part)
+pub struct PartNoId {
+    pub name: str,
+}

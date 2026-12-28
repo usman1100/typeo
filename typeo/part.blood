@@ -1,0 +1,50 @@
+/// Reads of only some fields.
+namespace typeo
+
+/// What `@typeo.Part(..)` may set.
+@derive(Copy)
+pub struct PartAttrs {
+    /// On one field, which is necessary: the ID of the document.
+    pub id: bool = false,
+}
+
+/// Some fields of a model. MongoDB sends only these fields.
+///
+/// ```blood
+/// @derive(typeo.Part)
+/// struct ItemName {
+///     @typeo.Part(id)
+///     id: typeo.Id<Item>,
+///     name: str,
+/// }
+///
+/// let names = ItemName.find(f.stock.lt(5)).sort(f.name.asc()).all()?
+/// ```
+///
+/// The type of the ID names the model. The filter and the sort use the fields of the model, also
+/// fields that the part does not have.
+///
+/// Each field must have the name and the type of a field in the model. If the field has a default in
+/// the model, it needs one here too. If not, the build stops.
+@deriver(
+    typeo.derive_part,
+    attrs: typeo.PartAttrs,
+    outputs: ["default", "fn {T}.find", "impl bson.Encode for {T}", "impl bson.Decode for {T}"],
+    uses: [
+        bson.Encode, bson.Decode, bson.Document, std.Option, typeo.Filter, typeo.Find, typeo.find_part,
+        typeo.internal.open, typeo.internal.put, typeo.internal.put_option, typeo.internal.close,
+        typeo.internal.check, typeo.internal.has, typeo.internal.take, typeo.internal.take_or_keep,
+        typeo.internal.broken,
+    ],
+)
+pub trait Part {
+    /// The names of the fields in MongoDB.
+    fn keys() -> Vec<str> from {};
+}
+
+/// Starts a read of only the fields of `R`. `ItemName.find(filter)` calls this.
+pub fn find_part<M: Model, R: Part>(filter: Filter<M>) -> Find<M, R> from {} {
+    let projection = bson.doc()
+    for key in Part.keys<R>() { projection.push(key, 1i32) }
+    Find { filter: filter.clone(), projection, order: bson.doc(), skipped: 0, maximum: .None }
+}

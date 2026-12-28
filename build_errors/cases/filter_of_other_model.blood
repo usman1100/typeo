@@ -1,4 +1,4 @@
 // error: type_mismatch
 namespace cases
 
-pub fn filter_of_other_model() -> typeo.Find<Item> from {} { Item.find(Order.fields().total.gt(100)) }
+pub fn filter_of_other_model() -> typeo.Find<Item, Item> from {} { Item.find(Order.fields().total.gt(100)) }

@@ -4,42 +4,49 @@ namespace typeo
 /// The most documents that [[Find.all]] returns without a limit.
 pub const MAX_WITHOUT_LIMIT: u64 = 1000
 
-/// A read of model `M`. Only `all`, `all_checked`, `first` and `count` go to the network.
-pub struct Find<M> {
+/// The documents that [[Find.each]] gets in one command.
+priv const PAGE: u64 = 1000
+
+/// A read of model `M` that gives an `R` for each document: `M` itself, or a [[Part]] of it. Only
+/// `all`, `all_checked`, `each`, `first` and `count` go to the network.
+pub struct Find<M, R> {
     priv filter: Filter<M>,
+    /// The fields that MongoDB returns. Empty for all fields.
+    priv projection: bson.Document,
     priv order: bson.Document,
     priv skipped: u64,
     priv maximum: Option<u64>,
 }
 
 /// Starts a read. `Item.find(filter)` calls this.
-pub fn find<M>(filter: Filter<M>) -> Find<M> from {} {
-    Find { filter: filter.clone(), order: bson.doc(), skipped: 0, maximum: .None }
+pub fn find<M>(filter: Filter<M>) -> Find<M, M> from {} {
+    Find { filter: filter.clone(), projection: bson.doc(), order: bson.doc(), skipped: 0, maximum: .None }
 }
 
 /// Adds a sort. The next call applies to documents that are equal in this one. A second sort on the
 /// same field replaces the first.
-pub fn Find.sort<M>(move q: Find<M>, order: Order<M>) -> Find<M> {
+pub fn Find.sort<M, R>(move q: Find<M, R>, order: Order<M>) -> Find<M, R> {
     q.order.insert(order.path, order.direction)
     q
 }
 
 /// Leaves out the first `n` documents. Use it with a sort.
-pub fn Find.skip<M>(move q: Find<M>, n: u64) -> Find<M> {
+pub fn Find.skip<M, R>(move q: Find<M, R>, n: u64) -> Find<M, R> {
     q.skipped = n
     q
 }
 
 /// Returns `n` documents or less. 0 returns no documents and sends nothing.
-pub fn Find.limit<M>(move q: Find<M>, n: u64) -> Find<M> {
+pub fn Find.limit<M, R>(move q: Find<M, R>, n: u64) -> Find<M, R> {
     q.maximum = .Some(n)
     q
 }
 
-priv fn fetch<M: Model>(q: Find<M>, limit: u64) -> Vec<bson.Document> needs { Store } fails { Error } {
+priv fn fetch<M: Model, R>(q: Find<M, R>, limit: u64) -> Vec<bson.Document> needs { Store } fails { Error } {
     let c = FindCommand {
         collection: Model.collection<M>(),
         filter: q.filter.document(),
+        projection: q.projection.clone(),
         sort: q.order.clone(),
         skip: q.skipped,
         limit,
@@ -47,7 +54,7 @@ priv fn fetch<M: Model>(q: Find<M>, limit: u64) -> Vec<bson.Document> needs { St
     try { Store.find(c)? } catch { e => fail from_store(e) }
 }
 
-priv fn fetch_all<M: Model>(q: Find<M>) -> Vec<bson.Document> needs { Store } fails { Error } {
+priv fn fetch_all<M: Model, R>(q: Find<M, R>) -> Vec<bson.Document> needs { Store } fails { Error } {
     if q.maximum == .Some(0) { return [] }
     let documents = fetch(q, q.maximum ?? (MAX_WITHOUT_LIMIT + 1))?
     if q.maximum is .None && documents.len() > MAX_WITHOUT_LIMIT { fail .TooMany { limit: MAX_WITHOUT_LIMIT } }
@@ -57,10 +64,10 @@ priv fn fetch_all<M: Model>(q: Find<M>) -> Vec<bson.Document> needs { Store } fa
 /// The documents that match. One document that does not fit the struct stops it with
 /// [[Error.BadDocument]]: see [[Find.all_checked]]. Without a limit, it fails with [[Error.TooMany]] if more than
 /// [[MAX_WITHOUT_LIMIT]] documents match.
-pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs { Store } fails { Error } {
+pub fn Find.all<M: Model, R: bson.Decode>(q: Find<M, R>) -> Vec<R> from {} needs { Store } fails { Error } {
     let documents = fetch_all(q)?
-    let out: Vec<M> = Vec.with_capacity(documents.len())
-    for d in documents { out.push(read_document<M>(d)?) }
+    let out: Vec<R> = Vec.with_capacity(documents.len())
+    for d in documents { out.push(read_document<R>(d)?) }
     out
 }
 
@@ -82,10 +89,10 @@ pub struct BadDocument {
 
 /// As [[Find.all]], but it reports the bad documents and does not stop. A report has the first
 /// problem of each document. Use it to repair old documents.
-pub fn Find.all_checked<M: Model + bson.Decode>(q: Find<M>) -> Checked<M> from {} needs { Store } fails { Error } {
-    let out: Checked<M> = Checked { good: [], bad: [] }
+pub fn Find.all_checked<M: Model, R: bson.Decode>(q: Find<M, R>) -> Checked<R> from {} needs { Store } fails { Error } {
+    let out: Checked<R> = Checked { good: [], bad: [] }
     for d in fetch_all(q)? {
-        match move (try bson.from_document<M>(d)) {
+        match move (try bson.from_document<R>(d)) {
             .Ok(good) => out.good.push(good),
             .Err(e) => out.bad.push(BadDocument { id: id_text(d), path: e.path(), problem: "$e" }),
         }
@@ -93,15 +100,53 @@ pub fn Find.all_checked<M: Model + bson.Decode>(q: Find<M>) -> Checked<M> from {
     out
 }
 
+/// Calls `visit` for each document that matches, in the order of the IDs. It has no maximum, and
+/// keeps only 1000 documents in memory. If `visit` fails, `each` stops with that error.
+///
+/// ```blood
+/// Item.find(typeo.every()).each { item => total += item.stock }?
+/// ```
+///
+/// It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
+/// be slow, and can change the documents: it never gets one two times. It does not see one state of
+/// the collection: it can miss a document that another user inserts during the read.
+///
+/// It fails with [[Error.Invalid]] if the read has a sort.
+pub fn Find.each<M: Model, R: bson.Decode>(q: Find<M, R>, visit: R -> () from { visit } fails E) needs { Store } fails { Error, E } {
+    if !q.order.is_empty() { fail .Invalid { field: q.order.entries()[0].key.clone(), rule: "no sort in `each`, which uses the order of the IDs" } }
+    let page: Find<M, R> = Find { filter: q.filter.clone(), projection: q.projection.clone(), order: bson.doc().with("_id", 1i32), skipped: q.skipped, maximum: .None }
+    let left = q.maximum
+    loop {
+        let size = std.num.min(PAGE, left ?? PAGE)
+        if size == 0 { return }
+        let documents = fetch(page, size)?
+        for d in documents { visit(read_document<R>(d)?)? }
+        if documents.len() < size { return }
+        if left is .Some(n) { left = .Some(n - size) }
+        let last = documents[documents.len() - 1].get_view("_id")
+        let .Some(id) = last else { fail .BadDocument { id: "", path: "_id", problem: "the document has no ID" } }
+        page.filter = q.filter.and(after(id))
+        page.skipped = 0
+    }
+}
+
+/// Documents with a larger ID. `$$expr` compares all types. `{ _id: { $$gt: id } }` compares only IDs
+/// of the same type, so the read would silently leave out a document with a wrong type of ID.
+priv fn after<M>(id: bson.Value) -> Filter<M> from {} {
+    let literal = bson.doc().with(r"$literal", id)
+    let operands: Vec<bson.Value> = [bson.value(r"$_id"), .Document(literal)]
+    raw_filter(bson.doc().with(r"$expr", bson.doc().with_value(r"$gt", .Array(operands))))
+}
+
 /// The first document that matches.
-pub fn Find.first<M: Model + bson.Decode>(q: Find<M>) -> Option<M> from {} needs { Store } fails { Error } {
+pub fn Find.first<M: Model, R: bson.Decode>(q: Find<M, R>) -> Option<R> from {} needs { Store } fails { Error } {
     if q.maximum == .Some(0) { return .None }
     let documents = fetch(q, 1)?
-    if documents.is_empty() { .None } else { .Some(read_document<M>(documents[0])?) }
+    if documents.is_empty() { .None } else { .Some(read_document<R>(documents[0])?) }
 }
 
 /// The number of documents that `all` would return, without a maximum of its own.
-pub fn Find.count<M: Model>(q: Find<M>) -> u64 needs { Store } fails { Error } {
+pub fn Find.count<M: Model, R>(q: Find<M, R>) -> u64 needs { Store } fails { Error } {
     if q.maximum == .Some(0) { return 0 }
     let c = CountCommand { collection: Model.collection<M>(), filter: q.filter.document() }
     let matched = try { Store.count(c)? } catch { e => fail from_store(e) }

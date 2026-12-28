@@ -14,6 +14,7 @@ pub struct IndexDefinition {
     priv keys: bson.Document,
     priv unique: bool,
     priv sparse: bool,
+    priv expires_after: Option<u64>,
 }
 
 /// An index on fields of one model, in order: `typeo.index([f.name.asc(), f.stock.desc()])`.
@@ -26,7 +27,23 @@ pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {} { several(fiel
 priv fn several<M: Model>(fields: [Order<M>], unique: bool) -> Spec from {} {
     let keys = bson.doc()
     for f in fields { keys.push(f.path, f.direction) }
-    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique, sparse: false }] }
+    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique, sparse: false, expires_after: .None }] }
+}
+
+/// Dates, which [[expiring_index]] can use.
+pub trait Date {}
+
+impl Date for bson.DateTime {}
+impl Date for std.time.Timestamp {}
+
+/// The largest time of an index that deletes documents.
+priv const MAX_EXPIRY: u64 = 2_147_483_647
+
+/// An index that deletes documents: MongoDB deletes a document `seconds` after the date in `field`,
+/// or up to some minutes later. A document that does not have the field stays.
+pub fn expiring_index<M: Model, V: Date>(field: Field<M, V>, seconds: u64) -> Spec from {} {
+    let keys = bson.doc().with(field.path, 1i32)
+    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique: false, sparse: false, expires_after: .Some(seconds) }] }
 }
 
 /// The name of an index in a collection.
@@ -71,7 +88,7 @@ pub fn sync_indexes(specs: [Spec]) -> SyncReport from {} needs { Store } fails {
         }
         for w in s.indexes {
             if has_index(stored, w.keys)? { continue }
-            let c = IndexCommand { collection: s.collection.clone(), keys: w.keys.clone(), unique: w.unique, sparse: w.sparse }
+            let c = IndexCommand { collection: s.collection.clone(), keys: w.keys.clone(), unique: w.unique, sparse: w.sparse, expires_after: w.expires_after }
             try { Store.create_index(c)? } catch { e => fail from_store(e) }
             report.created.push(IndexName { collection: s.collection.clone(), name: index_name(w.keys) })
         }
@@ -88,6 +105,7 @@ priv fn together(specs: [Spec]) -> Vec<Spec> from {} fails { Error } {
         if at == out.len() { out.push(Spec { collection: s.collection.clone(), indexes: [] }) }
         for d in s.indexes {
             check_keys(d.keys)?
+            if d.expires_after is .Some(n) && n > MAX_EXPIRY { fail .Invalid { field: index_name(d.keys), rule: "max $MAX_EXPIRY seconds" } }
             match wanted(out[at].indexes, d.keys) {
                 .None => out[at].indexes.push(d.clone()),
                 .Some(other) => if other != d { fail .Invalid { field: index_name(d.keys), rule: "one definition for each index" } },
@@ -148,18 +166,27 @@ priv fn direction(v: bson.Value) -> i64 {
     }
 }
 
-/// An option that typeo does not know, such as `expireAfterSeconds`, makes the index different.
+/// An option that typeo does not know, such as `partialFilterExpression`, makes the index different.
 priv fn same_options(w: IndexDefinition, stored: bson.Document) -> bool {
     let (unique, sparse) = (false, false)
+    let expires_after: Option<i64> = .None
     for e in stored.entries() {
         match e.key {
             "v" | "key" | "name" | "ns" | "background" => {},
             "unique" => { unique = e.value == bson.Value.Bool(true) },
             "sparse" => { sparse = e.value == bson.Value.Bool(true) },
+            "expireAfterSeconds" => {
+                expires_after = match e.value {
+                    // The shell stores a double.
+                    .Double(x) => if x >= 0.0 && x <= MAX_EXPIRY.to_f64() { .Some(x.to_i64()) } else { .Some(-1) },
+                    _ => .Some(e.value.as_i64() ?? -1),
+                }
+            },
             _ => return false,
         }
     }
-    unique == w.unique && sparse == w.sparse
+    let wanted_expiry: Option<i64> = if w.expires_after is .Some(n) { .Some(n.to_i64()) } else { .None }
+    unique == w.unique && sparse == w.sparse && expires_after == wanted_expiry
 }
 
 /// The name that MongoDB gives, such as `name_1_stock_-1`.
@@ -176,5 +203,9 @@ pub fn Spec.derived<M: Model>(indexes: Vec<IndexDefinition>) -> Spec from {} {
 /// `kind` is `index`, `unique`, or `unique_optional`. The last one is sparse: if not, MongoDB would
 /// refuse a second document that does not have the field.
 pub fn IndexDefinition.derived(field: str, kind: str) -> IndexDefinition from {} {
-    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: kind != "index", sparse: kind == "unique_optional" }
+    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: kind != "index", sparse: kind == "unique_optional", expires_after: .None }
+}
+
+pub fn IndexDefinition.derived_expiring(field: str, seconds: i64) -> IndexDefinition from {} {
+    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: false, sparse: false, expires_after: .Some(seconds.to_u64()) }
 }

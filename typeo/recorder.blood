@@ -40,12 +40,15 @@ pub service RecorderControl {
     fn reply(answer: Reply)
     /// The commands, first one first.
     fn sent() -> Vec<Command>
+    /// Sets the time for `created` and `updated` fields. Before the first call, it is the start of 1970.
+    fn set_now(time: bson.DateTime)
 }
 
 priv struct Recording {
     priv replies: Vec<Reply> = [],
     priv sent: Vec<Command> = [],
     priv ids: u32 = 0,
+    priv millis: i64 = 0,
 }
 
 priv fn new_recording() -> std.sync.Mutex<Recording> { std.sync.Mutex.new(Recording {}) }
@@ -82,6 +85,8 @@ pub layer Recorder: Store, RecorderControl {
         for i in 0..4u64 { raw[11 - i] = ((n >> (8 * i.to_u32())) & 0xff).to_u8() }
         bson.ObjectId.from_bytes(raw)
     }
+
+    fn now() -> bson.DateTime { bson.DateTime.from_millis(state.with { mut s => s.millis }) }
 
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError } {
         let .Documents(documents) = answer(state, .Find(c.clone()))? else { fail wrong_answer() }
@@ -136,6 +141,8 @@ pub layer Recorder: Store, RecorderControl {
     }
 
     fn reply(answer: Reply) { state.with { mut s => s.replies.push(answer.clone()) } }
+
+    fn set_now(time: bson.DateTime) { state.with { mut s => s.millis = time.millis() } }
 
     fn sent() -> Vec<Command> { state.with { mut s => s.sent.clone() } }
 }
