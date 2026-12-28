@@ -1,0 +1,63 @@
+/// A `Store` for tests that need no server.
+namespace typeo
+
+/// A command that the [[Recorder]] got.
+@derive(Eq, Show)
+pub enum Command {
+    Find(FindCommand),
+    Count(CountCommand),
+}
+
+/// Controls the [[Recorder]] from a test.
+pub service RecorderControl {
+    /// The documents for the next `find` that has no answer.
+    fn reply_documents(documents: Vec<bson.Document>)
+    /// The result of the next `count` that has no answer.
+    fn reply_count(n: u64)
+    /// The commands, first one first.
+    fn sent() -> Vec<Command>
+}
+
+priv struct Recording {
+    priv documents: Vec<Vec<bson.Document>> = [],
+    priv documents_used: u64 = 0,
+    priv counts: Vec<u64> = [],
+    priv counts_used: u64 = 0,
+    priv sent: Vec<Command> = [],
+}
+
+priv fn new_recording() -> std.sync.Mutex<Recording> { std.sync.Mutex.new(Recording {}) }
+
+/// Records each command and gives the answers that the test prepared. It does not evaluate filters.
+/// A command without a prepared answer fails, so a test cannot pass by accident.
+pub layer Recorder: Store, RecorderControl {
+    let state: std.sync.Mutex<Recording> = new_recording()
+
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError } {
+        let answer: Option<Vec<bson.Document>> = state.with { mut s =>
+            s.sent.push(.Find(c.clone()))
+            let next = s.documents.get_cloned(s.documents_used)
+            s.documents_used += 1
+            next
+        }
+        let .Some(documents) = answer else { fail .Failed { message: "the test prepared no documents for this find" } }
+        documents
+    }
+
+    fn count(c: CountCommand) -> u64 fails { StoreError } {
+        let answer: Option<u64> = state.with { mut s =>
+            s.sent.push(.Count(c.clone()))
+            let next = s.counts.get_cloned(s.counts_used)
+            s.counts_used += 1
+            next
+        }
+        let .Some(n) = answer else { fail .Failed { message: "the test prepared no result for this count" } }
+        n
+    }
+
+    fn reply_documents(documents: Vec<bson.Document>) { state.with { mut s => s.documents.push(documents.clone()) } }
+
+    fn reply_count(n: u64) { state.with { mut s => s.counts.push(n) } }
+
+    fn sent() -> Vec<Command> { state.with { mut s => s.sent.clone() } }
+}

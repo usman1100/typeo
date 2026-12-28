@@ -1,0 +1,4 @@
+// error: Order
+namespace cases
+
+pub fn id_of_other_model(id: typeo.Id<Order>) -> typeo.Filter<Item> from {} { Item.fields().id.eq(id) }

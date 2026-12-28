@@ -1,0 +1,38 @@
+/// Called by the code that `@derive(typeo.Model)` writes. Not for direct use: it can change.
+namespace typeo
+
+pub fn typeo.internal.open() -> bson.Document { bson.doc() }
+
+pub fn typeo.internal.put<T: bson.Encode>(mut d: bson.Document, key: str, value: T) { d.push(key, value) }
+
+/// Leaves the field out for `.None`. typeo does not store null.
+pub fn typeo.internal.put_option<T: bson.Encode>(mut d: bson.Document, key: str, value: Option<T>) {
+    if value is .Some(v) { d.push(key, v) }
+}
+
+pub fn typeo.internal.close(move d: bson.Document) -> bson.Value { .Document(d) }
+
+/// Fails unless `v` is a document.
+pub fn typeo.internal.check(v: bson.Value) fails { bson.Error } {
+    if !(v is .Document(_)) { fail bson.wrong_type("a document", v) }
+}
+
+pub fn typeo.internal.has(v: bson.Value, key: str) -> bool {
+    if v is .Document(d) { d.contains(key) } else { false }
+}
+
+pub fn typeo.internal.take<T: bson.Decode>(v: bson.Value, key: str) -> T from {} fails { bson.Error } {
+    let .Document(d) = v else { fail bson.wrong_type("a document", v) }
+    d.get<T>(key)?
+}
+
+/// Reads a field into `slot`, which keeps its default if the document does not have the field.
+pub fn typeo.internal.take_or_keep<T: bson.Decode>(v: bson.Value, key: str, mut slot: T) fails { bson.Error } {
+    let .Document(d) = v else { fail bson.wrong_type("a document", v) }
+    if d.contains(key) { slot = d.get<T>(key)? }
+}
+
+/// The failure for a stored value that breaks the rule of a refined type.
+pub fn typeo.internal.broken<T>(key: str, rule: str) -> T fails { bson.Error } {
+    fail .OutOfRange { path: key.clone(), expected: rule.clone() }
+}

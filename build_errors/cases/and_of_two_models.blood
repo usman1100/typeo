@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn and_of_two_models() -> typeo.Filter<Item> from {} { Item.fields().stock.gt(1).and(Order.fields().total.gt(100)) }

@@ -1,0 +1,6 @@
+// error: needs a struct
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub enum ModelEnum { A, B }

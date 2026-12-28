@@ -1,0 +1,4 @@
+// error: typeo.Store
+namespace cases
+
+pub fn hidden_network() -> u64 fails { typeo.Error } { Item.find(typeo.every()).count()? }

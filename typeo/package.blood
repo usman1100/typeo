@@ -1,0 +1,9 @@
+/// A MongoDB ODM for Blood. The build finds a wrong field, type or operator.
+Package {
+    name: "typeo"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.3" } }
+    ]
+}

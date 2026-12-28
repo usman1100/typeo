@@ -1,0 +1,25 @@
+// ok
+/// The models that the cases use. This file must compile.
+namespace cases
+
+@derive(bson.Model)
+pub enum Grade { New, Used }
+
+@derive(typeo.Model)
+@typeo.Model(collection: "items")
+pub struct Item {
+    @typeo.Model(id)
+    pub id: typeo.Id<Item>,
+    pub name: str,
+    pub grade: Grade,
+    pub stock: i64 = 0,
+    pub note: Option<str>,
+}
+
+@derive(typeo.Model)
+@typeo.Model(collection: "orders")
+pub struct Order {
+    @typeo.Model(id)
+    pub id: typeo.Id<Order>,
+    pub total: i64,
+}

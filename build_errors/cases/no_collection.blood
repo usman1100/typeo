@@ -1,0 +1,8 @@
+// error: name the collection
+namespace cases
+
+@derive(typeo.Model)
+pub struct NoCollection {
+    @typeo.Model(id)
+    pub id: i64,
+}

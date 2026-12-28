@@ -1,0 +1,12 @@
+// error: does not support an optional refined type
+namespace cases
+
+pub type Percent = i64 where self >= 0
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct OptionalRefined {
+    @typeo.Model(id)
+    pub id: i64,
+    pub part: Option<Percent>,
+}

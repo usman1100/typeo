@@ -1,0 +1,11 @@
+// error: goes on the struct
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct CollectionOnField {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(collection: "y")
+    pub name: str,
+}

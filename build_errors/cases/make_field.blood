@@ -1,0 +1,4 @@
+// error: privacy
+namespace cases
+
+pub fn make_field() -> typeo.Field<Item, i64> from {} { typeo.Field { path: "stok" } }

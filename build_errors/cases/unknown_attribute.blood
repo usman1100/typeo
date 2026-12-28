@@ -1,0 +1,11 @@
+// error: index
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct UnknownAttribute {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(index)
+    pub name: str,
+}

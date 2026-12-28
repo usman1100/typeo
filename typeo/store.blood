@@ -1,0 +1,28 @@
+/// The boundary between typeo and the driver.
+namespace typeo
+
+pub enum StoreError {
+    Failed { message: str },
+}
+
+@derive(Eq, Show)
+pub struct FindCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub sort: bson.Document,
+    pub skip: u64,
+    /// The maximum number of documents. It is never 0.
+    pub limit: u64,
+}
+
+@derive(Eq, Show)
+pub struct CountCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+}
+
+/// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
+pub service Store {
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
+    fn count(c: CountCommand) -> u64 fails { StoreError }
+}

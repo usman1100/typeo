@@ -1,0 +1,50 @@
+/// The BSON mapping: old documents, bad documents and round trips.
+namespace typeo.tests
+
+test "a document holds no null and no unknown name" {
+    assert bson.to_document(bolt())?.to_json() == r#"{"_id":{"$oid":"000000000000000000000000"},"name":"Bolt","grade":"New","stock":0,"shelf":7}"#
+}
+
+test "an old document gets defaults, and a read ignores unknown fields" {
+    let old = stored().with("colour", "red").with("note", bson.Value.Null)
+    assert bson.from_document<Item>(old)? == bolt()
+}
+
+test "a default does not hide a wrong value" {
+    for wrong in [bson.Value.Null, bson.value("five")] {
+        let d = stored()
+        d.insert_value("stock", wrong.clone())
+        assert (try bson.from_document<Item>(d)) is .Err(e) && e.path() == "stock"
+        let s = stored()
+        s.insert_value("shelf", wrong.clone())
+        assert (try bson.from_document<Item>(s)) is .Err(e) && e.path() == "shelf"
+    }
+}
+
+test "a missing field without a default is an error" {
+    let d = stored()
+    let _ = d.remove("name")
+    assert (try bson.from_document<Item>(d)) == .Err(.Missing { path: "name" })
+}
+
+test "a refined field checks its rule" {
+    let d = stored().with("shelf", -1i64)
+    assert (try bson.from_document<Item>(d)) is .Err(.OutOfRange { path, expected }) && path == "shelf" && expected.contains("self >= 0")
+    assert bson.from_document<Item>(stored().with("shelf", 0i64))?.shelf == Stock(0)
+}
+
+test "decode reverses encode" (seed: u64, mut random: std.Tape) {
+    let raw: [u8; 12] = [0u8; 12]
+    for i in 0u64..12 { raw[i] = random.pick(256).to_u8() }
+    let names = ["", "Bolt", "żółć", r"$set", "a.b"]
+    let item = Item {
+        id: typeo.Id.from_raw(bson.ObjectId.from_bytes(raw)),
+        name: names[random.pick(5)].clone(),
+        grade: if random.pick(2) == 0 { .New } else { .Used },
+        stock: random.pick(std.u32.MAX.to_u64()).to_i64() - 2_000_000_000,
+        shelf: Stock(random.pick(1000).to_i64()),
+        note: if random.pick(2) == 0 { .None } else { .Some(names[random.pick(5)].clone()) },
+    }
+    let bytes = bson.to_document(item)?.to_bytes()?
+    assert bson.from_document<Item>(bson.Document.from_bytes(bytes)?)? == item
+}

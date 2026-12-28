@@ -1,0 +1,32 @@
+/// Conditions on the documents of one model.
+namespace typeo
+
+/// Selects documents of model `M`. Make one with an operator of [[Field]].
+@derive(Eq, Show)
+pub struct Filter<M> {
+    priv query: bson.Document,
+}
+
+/// The filter as MongoDB gets it.
+pub fn Filter.document<M>(f: Filter<M>) -> bson.Document from {} { f.query.clone() }
+
+/// Both conditions apply. This always writes `$and`, because a BSON document that has the same key
+/// two times can lose one condition.
+pub fn Filter.and<M>(a: Filter<M>, b: Filter<M>) -> Filter<M> from {} { joined(r"$and", [a.query.clone(), b.query.clone()]) }
+
+/// One or both conditions apply.
+pub fn Filter.or<M>(a: Filter<M>, b: Filter<M>) -> Filter<M> from {} { joined(r"$or", [a.query.clone(), b.query.clone()]) }
+
+/// The condition does not apply. This also selects documents that do not have the field.
+pub fn Filter.not<M>(f: Filter<M>) -> Filter<M> from {} { joined(r"$nor", [f.query.clone()]) }
+
+/// Selects all documents of a model.
+pub fn every<M>() -> Filter<M> { Filter { query: bson.doc() } }
+
+/// A filter that typeo cannot express. typeo does not check its fields or types, so never build it
+/// from a document that a user sent.
+pub fn raw_filter<M>(query: bson.Document) -> Filter<M> from {} { Filter { query: query.clone() } }
+
+priv fn joined<M>(operator: str, parts: Vec<bson.Document>) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(operator, parts) }
+}

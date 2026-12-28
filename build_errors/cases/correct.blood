@@ -1,0 +1,9 @@
+// ok
+/// The correct form of the wrong programs. This file must compile.
+namespace cases
+
+pub fn correct(id: typeo.Id<Item>) -> Vec<Item> from {} needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    let low = f.stock.lt(5).and(f.note.eq("old")).or(f.id.eq(id)).or(f.grade.eq(.New))
+    Item.find(low).sort(f.name.asc()).limit(20).all()?
+}

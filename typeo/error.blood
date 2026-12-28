@@ -1,0 +1,34 @@
+/// What can go wrong.
+namespace typeo
+
+@derive(Eq, Show)
+pub enum Error {
+    /// A stored document does not fit the struct. Repair the document.
+    BadDocument { id: str, path: str, problem: str },
+    /// `.all()` has no limit, and more than `limit` documents match. Add `.limit(n)`.
+    TooMany { limit: u64 },
+    /// The driver reported an error.
+    Store { message: str },
+}
+
+priv fn from_store(e: StoreError) -> Error {
+    match e {
+        .Failed { message } => .Store { message: message.clone() },
+    }
+}
+
+/// Reads one stored document as an `M`.
+priv fn read_document<M: bson.Decode>(d: bson.Document) -> M from {} fails { Error } {
+    try { bson.from_document<M>(d)? } catch {
+        e => fail .BadDocument { id: id_text(d), path: e.path(), problem: "$e" },
+    }
+}
+
+priv fn id_text(d: bson.Document) -> str {
+    match d.get_view("_id") {
+        .Some(.ObjectId(id)) => id.to_hex(),
+        .Some(.Str(text)) => text.clone(),
+        .Some(other) => "$other",
+        .None => "",
+    }
+}

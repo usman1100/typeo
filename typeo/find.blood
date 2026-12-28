@@ -1,0 +1,74 @@
+/// Typed reads.
+namespace typeo
+
+/// The most documents that [[Find.all]] returns without a limit.
+pub const MAX_WITHOUT_LIMIT: u64 = 1000
+
+/// A read of model `M`. Only `all`, `first` and `count` go to the network.
+pub struct Find<M> {
+    priv filter: Filter<M>,
+    priv order: bson.Document,
+    priv skipped: u64,
+    priv maximum: Option<u64>,
+}
+
+/// Starts a read. `Item.find(filter)` calls this.
+pub fn find<M>(filter: Filter<M>) -> Find<M> from {} {
+    Find { filter: filter.clone(), order: bson.doc(), skipped: 0, maximum: .None }
+}
+
+/// Adds a sort. The next call applies to documents that are equal in this one. A second sort on the
+/// same field replaces the first.
+pub fn Find.sort<M>(move q: Find<M>, order: Order<M>) -> Find<M> {
+    q.order.insert(order.path, order.direction)
+    q
+}
+
+pub fn Find.skip<M>(move q: Find<M>, n: u64) -> Find<M> {
+    q.skipped = n
+    q
+}
+
+/// Returns `n` documents or less. 0 returns no documents and sends nothing.
+pub fn Find.limit<M>(move q: Find<M>, n: u64) -> Find<M> {
+    q.maximum = .Some(n)
+    q
+}
+
+priv fn fetch<M: Model>(q: Find<M>, limit: u64) -> Vec<bson.Document> needs { Store } fails { Error } {
+    let c = FindCommand {
+        collection: Model.collection<M>(),
+        filter: q.filter.document(),
+        sort: q.order.clone(),
+        skip: q.skipped,
+        limit,
+    }
+    try { Store.find(c)? } catch { e => fail from_store(e) }
+}
+
+/// The documents that match. Without a limit, it fails with [[Error.TooMany]] if more than
+/// [[MAX_WITHOUT_LIMIT]] documents match.
+pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs { Store } fails { Error } {
+    if q.maximum == .Some(0) { return [] }
+    let documents = fetch(q, q.maximum ?? (MAX_WITHOUT_LIMIT + 1))?
+    if q.maximum is .None && documents.len() > MAX_WITHOUT_LIMIT { fail .TooMany { limit: MAX_WITHOUT_LIMIT } }
+    let out: Vec<M> = Vec.with_capacity(documents.len())
+    for d in documents { out.push(read_document<M>(d)?) }
+    out
+}
+
+/// The first document that matches.
+pub fn Find.first<M: Model + bson.Decode>(q: Find<M>) -> Option<M> from {} needs { Store } fails { Error } {
+    if q.maximum == .Some(0) { return .None }
+    let documents = fetch(q, 1)?
+    if documents.is_empty() { .None } else { .Some(read_document<M>(documents[0])?) }
+}
+
+/// The number of documents that `all` would return, without a maximum of its own.
+pub fn Find.count<M: Model>(q: Find<M>) -> u64 needs { Store } fails { Error } {
+    if q.maximum == .Some(0) { return 0 }
+    let c = CountCommand { collection: Model.collection<M>(), filter: q.filter.document() }
+    let matched = try { Store.count(c)? } catch { e => fail from_store(e) }
+    let rest = if matched > q.skipped { matched - q.skipped } else { 0 }
+    std.num.min(rest, q.maximum ?? rest)
+}

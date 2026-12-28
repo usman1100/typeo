@@ -1,0 +1,12 @@
+// error: for `cases.Part`
+namespace cases
+
+pub struct Part { pub n: i64 }
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct UnsupportedField {
+    @typeo.Model(id)
+    pub id: i64,
+    pub part: Part,
+}

@@ -1,0 +1,6 @@
+// error: mark exactly one field
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct NoId { pub name: str }

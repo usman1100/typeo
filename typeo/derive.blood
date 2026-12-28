@@ -1,0 +1,195 @@
+/// Compile-time half of `@derive(typeo.Model)`. It makes data and short calls. All logic is in the
+/// functions that it calls.
+namespace typeo
+
+priv struct Planned {
+    priv field: std.meta.Field,
+    /// The name in MongoDB.
+    priv key: str,
+    /// The type of the typed field: the inner type of an option, and the base of a refined type.
+    priv value: std.meta.Ty,
+    priv optional: bool,
+}
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+priv fn collection_of(s: std.meta.Schema) -> str fails { std.meta.Refused } {
+    let attrs = std.meta.def_attrs(s, s.target)
+    if std.meta.has_attr(attrs, "id")? { fail refuse("", "`id` goes on a field, not on the struct") }
+    let name = std.meta.attr_str(attrs, "collection", "")?
+    if name.is_empty() { fail refuse("", "name the collection: `@typeo.Model(collection: \"items\")`") }
+    if name.contains(r"$") || name.contains("\0") || name.starts_with("system.") {
+        fail refuse("", "MongoDB refuses the collection name `${name}`")
+    }
+    name
+}
+
+priv fn is_refined(s: std.meta.Schema, t: std.meta.Ty) -> bool {
+    match std.meta.ty_node(s, t) {
+        .Named { def, .. } => std.meta.def_info(s, def).shape is .Refined { .. },
+        _ => false,
+    }
+}
+
+priv fn planned_fields(s: std.meta.Schema) -> Vec<Planned> fails { std.meta.Refused } {
+    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "typeo.Model needs a struct") }
+    if std.meta.is_positional(fields) { fail refuse("", "typeo.Model needs named fields") }
+    let out: Vec<Planned> = []
+    let ids: u64 = 0
+    for f in fields {
+        if std.meta.has_attr(f.attrs, "collection")? { fail refuse(f.name, "`collection` goes on the struct, not on a field") }
+        let is_id = std.meta.attr_bool(f.attrs, "id")?
+        if is_id { ids += 1 }
+        if !is_id && f.name == "_id" { fail refuse(f.name, "mark this field with `@typeo.Model(id)`") }
+        let inner = std.meta.instance_item(s, f.ty, "std.Option")
+        if is_id && inner is .Some(_) { fail refuse(f.name, "the ID cannot be optional") }
+        if inner is .Some(t) && is_refined(s, t) {
+            fail refuse(f.name, "typeo.Model does not support an optional refined type: use its base type in the option")
+        }
+        let value = if f.refined is .Some(r) { r.base } else { inner ?? f.ty }
+        out.push(Planned {
+            field: f.clone(),
+            key: if is_id { "_id" } else { f.name.clone() },
+            value,
+            optional: inner is .Some(_),
+        })
+    }
+    if ids != 1 { fail refuse("", "mark exactly one field with `@typeo.Model(id)`") }
+    out
+}
+
+priv fn refined_def(s: std.meta.Schema, f: std.meta.Field) -> std.meta.Def fails { std.meta.Refused } {
+    match std.meta.ty_node(s, f.ty) {
+        .Named { def, .. } => def,
+        _ => fail refuse(f.name, "a refined field needs a type with a name"),
+    }
+}
+
+/// An expression that reads a refined field and checks its rule.
+priv fn read_refined(mut b: std.meta.Builder, s: std.meta.Schema, p: Planned, r: std.meta.Refined, v: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let take = std.meta.declared_use(s, "typeo.internal.take")?
+    let broken = std.meta.declared_use(s, "typeo.internal.broken")?
+    let (key, what) = (p.key.clone(), std.meta.refined_what(r))
+    let read: std.meta.Expr = quote { $take::<$(r.base)>($v, $key)? }
+    let failed: std.meta.Expr = quote { $broken::<$(p.field.ty)>($key, $what)? }
+    std.meta.refine_guard(mut b, "typeo_raw", refined_def(s, p.field)?, r, read, failed)
+}
+
+priv fn encode_body(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Planned>) -> std.meta.Expr fails { std.meta.Refused } {
+    let x = std.meta.param(mut b, 0u32)
+    let open = std.meta.declared_use(s, "typeo.internal.open")?
+    let put = std.meta.declared_use(s, "typeo.internal.put")?
+    let put_option = std.meta.declared_use(s, "typeo.internal.put_option")?
+    let close = std.meta.declared_use(s, "typeo.internal.close")?
+    let doc_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "bson.Document")?, args: [] })
+    let steps: Vec<std.meta.Step> = [std.meta.Step.Let { name: "typeo_doc", ty: doc_ty, value: quote { $open() } }]
+    for p in plan {
+        let d = std.meta.local(mut b, "typeo_doc")
+        let write = if p.optional { put_option } else { put }
+        let key = p.key.clone()
+        steps.push(std.meta.Step.Do { expr: quote { $write::<$(p.value)>(mut $d, $key, $x.$(p.field.name)) } })
+    }
+    let done = std.meta.local(mut b, "typeo_doc")
+    std.meta.seq(mut b, steps, quote { $close(move $done) })
+}
+
+priv fn decode_body(mut b: std.meta.Builder, s: std.meta.Schema, plan: Vec<Planned>) -> std.meta.Expr fails { std.meta.Refused } {
+    let v = std.meta.param(mut b, 0u32)
+    let check = std.meta.declared_use(s, "typeo.internal.check")?
+    let has = std.meta.declared_use(s, "typeo.internal.has")?
+    let take = std.meta.declared_use(s, "typeo.internal.take")?
+    let take_or_keep = std.meta.declared_use(s, "typeo.internal.take_or_keep")?
+    let self_ty = std.meta.push_ty(mut b, .SelfType)
+    let steps: Vec<std.meta.Step> = [std.meta.Step.Do { expr: quote { $check($v)? } }]
+    let inits: Vec<std.meta.FieldInit> = []
+    for i in 0..plan.len() {
+        let p = plan[i].clone()
+        if !(p.field.default is .Required) { continue }
+        let key = p.key.clone()
+        let value: std.meta.Expr = if p.field.refined is .Some(r) { read_refined(mut b, s, p, r, v)? } else { quote { $take::<$(p.field.ty)>($v, $key)? } }
+        let name = std.meta.numbered("typeo_f_", i)
+        steps.push(std.meta.Step.Let { name: name.clone(), ty: p.field.ty, value })
+        inits.push(std.meta.FieldInit { name: p.field.name.clone(), value: std.meta.local(mut b, name) })
+    }
+    // The record leaves out the fields that have a default, so Blood fills them.
+    steps.push(std.meta.Step.Let { name: "typeo_out", ty: self_ty, value: std.meta.quote_record(mut b, s.target, inits) })
+    for p in plan {
+        if p.field.default is .Required { continue }
+        let key = p.key.clone()
+        let out = std.meta.local(mut b, "typeo_out")
+        if p.field.refined is .Some(r) {
+            let place = std.meta.field_expr(mut b, out, p.field.name)
+            let read = read_refined(mut b, s, p, r, v)?
+            let set = std.meta.push_expr(mut b, .Assign { place, value: read })
+            let keep = std.meta.unit(mut b)
+            steps.push(std.meta.Step.Do { expr: std.meta.if_expr(mut b, quote { $has($v, $key) }, set, keep) })
+        } else {
+            steps.push(std.meta.Step.Do { expr: quote { $take_or_keep::<$(p.field.ty)>($v, $key, mut $out.$(p.field.name))? } })
+        }
+    }
+    let done = std.meta.local(mut b, "typeo_out")
+    std.meta.seq(mut b, steps, done)
+}
+
+priv fn plan_model(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    std.meta.check_target_non_generic(s, "typeo.Model")?
+    let collection = collection_of(s)?
+    let plan = planned_fields(s)?
+    let owner = std.meta.def_info(s, s.target).name
+    let b = std.meta.builder(s)
+    let model = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let field_def = std.meta.declared_use(s, "typeo.Field")?
+    let make_field = std.meta.declared_use(s, "typeo.Field.derived")?
+    let find = std.meta.declared_use(s, "typeo.find")?
+
+    let fields: Vec<std.meta.StructField> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    for p in plan {
+        let key = p.key.clone()
+        fields.push(std.meta.StructField { name: p.field.name.clone(), ty: std.meta.push_ty(mut b, .Named { def: field_def, args: [model, p.value] }) })
+        inits.push(std.meta.FieldInit { name: p.field.name.clone(), value: quote { $make_field::<$model, $(p.value)>($key) } })
+    }
+    let fields_def = std.meta.emitted_def(0)
+    let fields_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
+    let filter_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Filter")?, args: [model] })
+    let find_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "typeo.Find")?, args: [model] })
+    let filter = std.meta.param(mut b, 0u32)
+    let encode = encode_body(mut b, s, plan)?
+    let decode = decode_body(mut b, s, plan)?
+    let missing = std.meta.enum_unit(mut b, std.meta.declared_use(s, "std.Option")?, "None")
+    let name = std.meta.str_lit(mut b, collection)
+    let fields_body: std.meta.Expr = quote { $fields_def { ..$inits } }
+    let find_body: std.meta.Expr = quote { $find::<$model>($filter) }
+    std.meta.items(b, [
+        .Struct { name: "${owner}.Fields", fields },
+        .Fn { name: "${owner}.fields", params: [], return_type: fields_ty, needs: [], overflow: .Default, body: fields_body },
+        .Fn {
+            name: "${owner}.find",
+            params: [std.meta.ParamSig { name: "filter", ty: filter_ty, convention: .Read, attrs: [], refined: .None }],
+            return_type: find_ty,
+            needs: [],
+            overflow: .Default,
+            body: find_body,
+        },
+        .Impl { trait_def: s.trait_def, self_type: model, fns: [std.meta.ImplFn { name: "collection", overflow: .Default, body: name }] },
+        .Impl { trait_def: std.meta.declared_use(s, "bson.Encode")?, self_type: model, fns: [std.meta.ImplFn { name: "to_bson", overflow: .Default, body: encode }] },
+        .Impl {
+            trait_def: std.meta.declared_use(s, "bson.Decode")?,
+            self_type: model,
+            fns: [
+                std.meta.ImplFn { name: "from_bson", overflow: .Default, body: decode },
+                std.meta.ImplFn { name: "if_missing", overflow: .Default, body: missing },
+            ],
+        },
+    ])
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan_model(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

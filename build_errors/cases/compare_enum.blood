@@ -1,0 +1,4 @@
+// error: Ordered
+namespace cases
+
+pub fn compare_enum() -> typeo.Filter<Item> from {} { Item.fields().grade.lt(.Used) }

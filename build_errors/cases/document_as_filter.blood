@@ -1,0 +1,4 @@
+// error: bson.Document
+namespace cases
+
+pub fn document_as_filter(d: bson.Document) -> typeo.Find<Item> from {} { Item.find(d) }

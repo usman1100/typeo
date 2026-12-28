@@ -1,0 +1,143 @@
+/// Fields, filters and reads, against the recorder.
+namespace typeo.tests
+
+type Stock = i64 where self >= 0
+
+@derive(Copy, Eq, Show, bson.Model)
+enum Grade { New, Used }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "items")
+struct Item {
+    @typeo.Model(id)
+    id: typeo.Id<Item>,
+    name: str,
+    grade: Grade,
+    stock: i64 = 0,
+    shelf: Stock = Stock(7),
+    note: Option<str>,
+}
+
+/// A model with no `Eq` or `Show`, to prove that `Id` does not need them.
+@derive(typeo.Model)
+@typeo.Model(collection: "plain")
+struct Plain {
+    @typeo.Model(id)
+    key: str,
+    owner: typeo.Id<Plain>,
+}
+
+priv fn stored() -> bson.Document {
+    bson.doc().with("_id", bson.ObjectId.ZERO).with("name", "Bolt").with("grade", "New")
+}
+
+priv fn bolt() -> Item { Item { id: typeo.Id.from_raw(bson.ObjectId.ZERO), name: "Bolt", grade: .New, note: .None } }
+
+test "each operator writes its MongoDB operator" {
+    let f = Item.fields()
+    assert f.stock.eq(5).document().to_json() == r#"{"stock":{"$eq":5}}"#
+    assert f.stock.ne(5).document().to_json() == r#"{"stock":{"$ne":5}}"#
+    assert f.stock.lt(5).document().to_json() == r#"{"stock":{"$lt":5}}"#
+    assert f.stock.lte(5).document().to_json() == r#"{"stock":{"$lte":5}}"#
+    assert f.stock.gt(5).document().to_json() == r#"{"stock":{"$gt":5}}"#
+    assert f.stock.gte(5).document().to_json() == r#"{"stock":{"$gte":5}}"#
+    assert f.stock.one_of([1, 2]).document().to_json() == r#"{"stock":{"$in":[1,2]}}"#
+    assert f.stock.is_missing().document().to_json() == r#"{"stock":{"$exists":false}}"#
+}
+
+test "a field uses its stored name and its inner type" {
+    let f = Item.fields()
+    assert f.id.path() == "_id"
+    assert f.id.eq(bolt().id).document().to_json() == r#"{"_id":{"$eq":{"$oid":"000000000000000000000000"}}}"#
+    assert f.note.eq("old").document().to_json() == r#"{"note":{"$eq":"old"}}"#
+    assert f.grade.eq(.Used).document().to_json() == r#"{"grade":{"$eq":"Used"}}"#
+    assert f.shelf.lt(3).document().to_json() == r#"{"shelf":{"$lt":3}}"#
+}
+
+test "two conditions on one field both stay" {
+    let f = Item.fields()
+    assert f.stock.gte(1).and(f.stock.lt(5)).document().to_json() == r#"{"$and":[{"stock":{"$gte":1}},{"stock":{"$lt":5}}]}"#
+    assert f.stock.lt(1).or(f.name.eq("x")).document().to_json() == r#"{"$or":[{"stock":{"$lt":1}},{"name":{"$eq":"x"}}]}"#
+    assert f.stock.lt(1).not().document().to_json() == r#"{"$nor":[{"stock":{"$lt":1}}]}"#
+}
+
+test "text from a user stays a value" {
+    let f = Item.fields()
+    assert f.name.eq(r#"{"$ne": null}"#).document().get<bson.Document>("name")?.get<str>(r"$eq")? == r#"{"$ne": null}"#
+}
+
+test "find sends one command and reads the documents" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply_documents([stored()])
+        let f = Item.fields()
+        let found = Item.find(f.stock.lt(5)).sort(f.name.asc()).sort(f.stock.desc()).skip(3).limit(20).all()?
+        assert found == [bolt()]
+        let sort = bson.doc().with("name", 1i32).with("stock", -1i32)
+        assert typeo.RecorderControl.sent() == [.Find(typeo.FindCommand { collection: "items", filter: f.stock.lt(5).document(), sort, skip: 3, limit: 20 })]
+    }
+}
+
+test "first asks for one document" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply_documents([stored()])
+        typeo.RecorderControl.reply_documents([])
+        assert Item.find(typeo.every()).first()? == .Some(bolt())
+        assert Item.find(typeo.every()).first()? is .None
+        let sent = typeo.RecorderControl.sent()
+        assert sent[0] is .Find(c) && c.limit == 1 && c.filter.is_empty()
+    }
+}
+
+test "count respects skip and limit" {
+    provide { typeo.Recorder } {
+        for _i in 0..4 { typeo.RecorderControl.reply_count(10) }
+        assert Item.find(typeo.every()).count()? == 10
+        assert Item.find(typeo.every()).skip(4).count()? == 6
+        assert Item.find(typeo.every()).skip(4).limit(5).count()? == 5
+        assert Item.find(typeo.every()).skip(11).count()? == 0
+    }
+}
+
+test "a limit of 0 sends nothing" {
+    provide { typeo.Recorder } {
+        assert Item.find(typeo.every()).limit(0).all()?.is_empty()
+        assert Item.find(typeo.every()).limit(0).first()? is .None
+        assert Item.find(typeo.every()).limit(0).count()? == 0
+        assert typeo.RecorderControl.sent().is_empty()
+    }
+}
+
+test "all without a limit never cuts the result" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply_documents(Vec.filled(1000, stored()))
+        typeo.RecorderControl.reply_documents(Vec.filled(1001, stored()))
+        typeo.RecorderControl.reply_documents(Vec.filled(1001, stored()))
+        assert Item.find(typeo.every()).all()?.len() == 1000
+        assert (try Item.find(typeo.every()).all()) == .Err(.TooMany { limit: 1000 })
+        assert Item.find(typeo.every()).limit(5000).all()?.len() == 1001
+    }
+}
+
+test "a bad document names its ID and its field" {
+    provide { typeo.Recorder } {
+        let bad = stored()
+        bad.insert("stock", "five")
+        typeo.RecorderControl.reply_documents([stored(), bad])
+        let r = try Item.find(typeo.every()).all()
+        assert r is .Err(.BadDocument { id, path, .. }) && id == "000000000000000000000000" && path == "stock"
+    }
+}
+
+test "a store error keeps its message" {
+    provide { typeo.Recorder } {
+        assert (try Item.find(typeo.every()).first()) is .Err(.Store { message }) && message.contains("prepared no documents")
+    }
+}
+
+test "an ID works for a model without Eq" {
+    let a: typeo.Id<Plain> = typeo.Id.parse("0123456789abcdef01234567")?
+    assert a == typeo.Id.parse<Plain>(a.to_hex())?
+    assert Plain.fields().key.eq("k").document().to_json() == r#"{"_id":{"$eq":"k"}}"#
+    let p = bson.from_document<Plain>(bson.to_document(Plain { key: "k", owner: a })?)?
+    assert p.owner == a && p.key == "k"
+}

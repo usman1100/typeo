@@ -1,0 +1,49 @@
+/// `@derive(typeo.Model)` and its attributes.
+namespace typeo
+
+/// What `@typeo.Model(..)` may set.
+pub struct ModelAttrs {
+    /// On the struct: the name of the collection.
+    pub collection: str = "",
+    /// On one field: store it as `_id`.
+    pub id: bool = false,
+}
+
+/// A struct that is stored as a document in a collection.
+///
+/// ```blood
+/// @derive(typeo.Model)
+/// @typeo.Model(collection: "items")
+/// struct Item {
+///     @typeo.Model(id)
+///     id: typeo.Id<Item>,
+///     name: str,
+///     stock: i64 = 0,
+///     note: Option<str>,
+/// }
+/// ```
+///
+/// The derive makes `Item.Fields`, `Item.fields()`, `Item.find(filter)` and the BSON mapping. A read
+/// ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
+@deriver(
+    typeo.derive_model,
+    attrs: typeo.ModelAttrs,
+    outputs: [
+        "default",
+        "struct {T}.Fields",
+        "fn {T}.fields",
+        "fn {T}.find",
+        "impl bson.Encode for {T}",
+        "impl bson.Decode for {T}",
+    ],
+    uses: [
+        bson.Encode, bson.Decode, bson.Document, std.Option,
+        typeo.Field, typeo.Filter, typeo.Find, typeo.find,
+        typeo.Field.derived, typeo.internal.open, typeo.internal.put, typeo.internal.put_option,
+        typeo.internal.close, typeo.internal.check, typeo.internal.has, typeo.internal.take,
+        typeo.internal.take_or_keep, typeo.internal.broken,
+    ],
+)
+pub trait Model {
+    fn collection() -> str from {};
+}

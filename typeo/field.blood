@@ -1,0 +1,78 @@
+/// Typed names of document fields, and the operators that fit them.
+namespace typeo
+
+/// The field of model `M` that holds a `V`. An optional field has its inner type as `V`.
+///
+/// `@derive(typeo.Model)` makes one for each field of the struct: `let f = Item.fields()`.
+@derive(Eq, Show)
+pub struct Field<M, V> {
+    priv path: str,
+}
+
+/// Values that `lt`, `lte`, `gt` and `gte` can compare. MongoDB compares them as Blood does.
+///
+/// An enum is not here: its name is stored, so MongoDB would compare the letters.
+pub trait Ordered {}
+
+impl Ordered for i8 {}
+impl Ordered for i16 {}
+impl Ordered for i32 {}
+impl Ordered for i64 {}
+impl Ordered for u8 {}
+impl Ordered for u16 {}
+impl Ordered for u32 {}
+impl Ordered for u64 {}
+impl Ordered for f32 {}
+impl Ordered for f64 {}
+impl Ordered for str {}
+impl Ordered for bson.ObjectId {}
+impl Ordered for bson.DateTime {}
+impl Ordered for bson.Decimal128 {}
+impl Ordered for std.time.Timestamp {}
+impl<M> Ordered for Id<M> {}
+
+/// The field's name in MongoDB, such as `_id`.
+pub fn Field.path<M, V>(f: Field<M, V>) -> str { f.path.clone() }
+
+priv fn compare<M, V: bson.Encode>(f: Field<M, V>, operator: str, value: V) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(operator, value)) }
+}
+
+pub fn Field.eq<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$eq", value) }
+
+/// The value is different. This also selects documents that do not have the field.
+pub fn Field.ne<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$ne", value) }
+
+pub fn Field.lt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$lt", value) }
+
+pub fn Field.lte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$lte", value) }
+
+pub fn Field.gt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$gt", value) }
+
+pub fn Field.gte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$gte", value) }
+
+/// The value is one of `values`. An empty list selects nothing.
+pub fn Field.one_of<M, V: bson.Encode>(f: Field<M, V>, values: Vec<V>) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$in", values)) }
+}
+
+/// The document does not have the field. Use it to find old documents.
+pub fn Field.is_missing<M, V>(f: Field<M, V>) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$exists", false)) }
+}
+
+/// One part of a sort.
+@derive(Eq, Show)
+pub struct Order<M> {
+    priv path: str,
+    priv direction: i32,
+}
+
+/// Smallest value first.
+pub fn Field.asc<M, V>(f: Field<M, V>) -> Order<M> from {} { Order { path: f.path.clone(), direction: 1 } }
+
+/// Largest value first.
+pub fn Field.desc<M, V>(f: Field<M, V>) -> Order<M> from {} { Order { path: f.path.clone(), direction: -1 } }
+
+/// Called by the code that `@derive(typeo.Model)` writes. Not for direct use: it does not check `path`.
+pub fn Field.derived<M, V>(path: str) -> Field<M, V> from {} { Field { path: path.clone() } }

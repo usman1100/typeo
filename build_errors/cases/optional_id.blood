@@ -1,0 +1,9 @@
+// error: the ID cannot be optional
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct OptionalId {
+    @typeo.Model(id)
+    pub id: Option<i64>,
+}
