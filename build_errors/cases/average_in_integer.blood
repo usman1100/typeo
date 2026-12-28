@@ -1,0 +1,7 @@
+// error: type_mismatch
+namespace cases
+
+pub fn average_in_integer() -> typeo.Group<Item, ItemTotal> from {} {
+    let (f, t) = (Item.fields(), ItemTotal.fields())
+    Item.find(typeo.every()).group([t.pieces.average(f.stock)])
+}

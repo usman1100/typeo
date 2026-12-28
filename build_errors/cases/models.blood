@@ -43,3 +43,6 @@ pub struct Country {
     pub name: str,
     pub capital: Address,
 }
+
+@derive(typeo.Nested)
+pub struct ItemTotal { pub name: str, pub pieces: i64, pub mean: Option<f64> }

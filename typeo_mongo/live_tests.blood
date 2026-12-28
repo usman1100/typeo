@@ -822,3 +822,63 @@ test "live: a delete and an upsert return the document" {
         }
     }
 }
+
+@derive(typeo.Nested, Eq, Show)
+struct NoteStock {
+    note: Option<str>,
+    pieces: i64,
+    mean: Option<f64>,
+    least: Option<i64>,
+    last: Option<str>,
+    items: u64,
+}
+
+@derive(typeo.Nested, Copy, Eq, Show)
+struct Month { month: std.time.Timestamp, logins: i32 }
+
+@tag("live")
+test "live: groups and totals" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_group")?
+        defer client.close()
+        let db = client.database("typeo_group")
+        provide { typeo.mongo.Live(db) } {
+            let (f, t) = (Item.fields(), NoteStock.fields())
+            let none = Item.find(typeo.every())
+            assert none.sum(f.stock)? == 0 && none.average(f.stock)? is .None && none.largest(f.sku)? is .None && none.distinct(f.sku)?.is_empty()
+            assert none.group([t.pieces.sum(f.stock), t.items.count()]).first()? is .None
+
+            Item.insert_many([
+                .{ sku: "A", stock: 2, note: .Some("x") },
+                .{ sku: "B", stock: 5, note: .Some("x") },
+                .{ sku: "C", stock: 10 },
+                .{ sku: "D", stock: 0, note: .Some("y") },
+            ]).run()?
+            let columns = [t.note.key(f.note), t.pieces.sum(f.stock), t.mean.average(f.stock), t.least.smallest(f.stock), t.last.largest(f.sku), t.items.count()]
+            let all = Item.find(typeo.every()).group(columns).sort(t.pieces.asc()).all()?
+            assert all == [
+                NoteStock { note: .Some("y"), pieces: 0, mean: .Some(0.0), least: .Some(0), last: .Some("D"), items: 1 },
+                NoteStock { note: .Some("x"), pieces: 7, mean: .Some(3.5), least: .Some(2), last: .Some("B"), items: 2 },
+                NoteStock { note: .None, pieces: 10, mean: .Some(10.0), least: .Some(10), last: .Some("C"), items: 1 },
+            ]
+            assert Item.find(typeo.every()).group(columns).having(t.items.gt(1)).all()? == [all[1].clone()]
+            // The two largest items, then their groups.
+            assert Item.find(typeo.every()).sort(f.stock.desc()).limit(2).group(columns).all()?.len() == 2
+
+            let q = Item.find(f.note.eq("x"))
+            assert q.sum(f.stock)? == 7 && q.average(f.stock)? == .Some(3.5) && q.smallest(f.stock)? == .Some(2) && q.largest(f.sku)? == .Some("B")
+            assert Item.find(typeo.every()).distinct(f.note)? == ["x", "y"]
+
+            Item.insert_many([.{ sku: "E", stock: std.i64.MAX, note: .Some("z") }, .{ sku: "F", stock: 9, note: .Some("z") }]).run()?
+            assert (try Item.find(f.note.eq("z")).sum(f.stock)) is .Err(.BadDocument { .. })
+
+            // 20:00 in UTC is the next day, and here the next month, in Karachi.
+            let (l, m) = (Login.fields(), Month.fields())
+            let at = bson.DateTime.parse_rfc3339("2026-01-31T20:00:00Z")?
+            Login.insert(.{ name: "a", made_at: at.to_time() }).run()?
+            let start = bson.DateTime.parse_rfc3339("2026-01-31T19:00:00Z")?
+            let months = Login.find(typeo.every()).group([m.month.key_date(l.made_at, .Month, "Asia/Karachi"), m.logins.count()]).all()?
+            assert months.len() == 1 && bson.DateTime.from_time(months[0].month) == start && months[0].logins == 1
+        }
+    }
+}

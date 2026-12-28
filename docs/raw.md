@@ -17,6 +17,8 @@ let items = Item.find(has_two_tags.and(f.stock.gt(0))).sort(f.name.asc()).all()?
 
 ## Aggregations
 
+For sums, averages and counts, use the typed [totals](totals.md) first.
+
 `typeo.raw_aggregate<M, R>` runs a pipeline on the collection of `M`, and reads each result as an `R`. `R` can be a struct with
 `@derive(typeo.Nested)`, or `bson.Document`.
 

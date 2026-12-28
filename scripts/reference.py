@@ -15,6 +15,7 @@ SECTIONS = [
     ("Fields", ["field"]),
     ("Filters", ["filter"]),
     ("Reads", ["find", "part"]),
+    ("Totals", ["group"]),
     ("References", ["load"]),
     ("Writes", ["write", "upsert"]),
     ("Rules", ["check"]),

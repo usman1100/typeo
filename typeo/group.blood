@@ -1,0 +1,268 @@
+/// Totals: sums, averages and counts that MongoDB calculates.
+namespace typeo
+
+/// One field of a result `R`, and how MongoDB calculates it from documents of model `M`.
+@derive(Eq, Show)
+pub struct Column<M, R> {
+    priv target: str,
+    /// True for a value that all documents of a group share.
+    priv shared: bool,
+    priv value: bson.Value,
+    /// True if a group can have no value for it.
+    priv nullable: bool,
+}
+
+/// A part of a date, for [[Field.key_date]].
+@derive(Copy, Eq, Show)
+pub enum Period { Hour, Day, Month, Year }
+
+priv fn column<M, R>(target: str, value: bson.Value, shared: bool = false, nullable: bool = false) -> Column<M, R> from {} {
+    Column { target: target.clone(), shared, value: value.clone(), nullable }
+}
+
+priv fn operation(name: str, path: str) -> bson.Value from {} { .Document(bson.doc().with(name, "$$$path")) }
+
+/// Makes one group for each different value of `source`: `t.grade.key(f.grade)`. With two keys, there is one
+/// group for each pair.
+///
+/// A document without the field goes to a group without a value. If this is possible, make the field in the
+/// result optional. If not, the read fails with [[Error.BadDocument]].
+pub fn Field.key<R, M, V>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {} {
+    column(target.path, bson.value("$$${source.path}"), true)
+}
+
+/// Makes one group for each hour, day, month or year of a date: `t.day.key_date(f.sold_at, .Day)`. The value is
+/// the start of the period in the time zone `zone`, such as `"Asia/Karachi"`.
+pub fn Field.key_date<R, M, V: Date, W: Date>(target: Field<R, V>, source: Field<M, W>, period: Period, zone: str = "UTC") -> Column<M, R> from {} {
+    let unit = match period {
+        .Hour => "hour",
+        .Day => "day",
+        .Month => "month",
+        .Year => "year",
+    }
+    let parts = bson.doc().with("date", "$$${source.path}").with("unit", unit).with("timezone", zone)
+    column(target.path, .Document(bson.doc().with(r"$dateTrunc", parts)), true)
+}
+
+/// The sum of a number: `t.pieces.sum(f.stock)`. It is 0 if no document has the field.
+pub fn Field.sum<R, M, V: Number, W: Number>(target: Field<R, V>, source: Field<M, W>) -> Column<M, R> from {} {
+    column(target.path, operation(r"$sum", source.path))
+}
+
+/// The average of a number. The field in the result must be optional, because a group can have no number.
+pub fn Field.average<R, M, W: Number>(target: Field<R, f64>, source: Field<M, W>) -> Column<M, R> from {} {
+    column(target.path, operation(r"$avg", source.path), false, true)
+}
+
+/// The smallest value. The field in the result must be optional, because a group can have no value.
+pub fn Field.smallest<R, M, V: Ordered>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {} {
+    column(target.path, operation(r"$min", source.path), false, true)
+}
+
+/// The largest value. The field in the result must be optional, because a group can have no value.
+pub fn Field.largest<R, M, V: Ordered>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {} {
+    column(target.path, operation(r"$max", source.path), false, true)
+}
+
+/// The number of documents in the group: `t.items.count()`.
+pub fn Field.count<R, M, V: Number>(target: Field<R, V>) -> Column<M, R> from {} {
+    column(target.path, .Document(bson.doc().with(r"$sum", 1i32)))
+}
+
+/// A read that gives one `R` for each group of documents.
+pub struct Group<M, R> {
+    priv source: Find<M, M>,
+    priv columns: Vec<Column<M, R>>,
+    priv kept: Filter<R>,
+    priv order: bson.Document,
+    priv maximum: Option<u64>,
+}
+
+/// Puts the documents of a read in groups. `R` is a struct with `@derive(typeo.Nested)`.
+///
+/// ```blood
+/// @derive(typeo.Nested)
+/// struct GradeTotal { grade: Grade, pieces: i64, items: u64 }
+///
+/// let (f, t) = (Item.fields(), GradeTotal.fields())
+/// let totals = Item.find(f.stock.gt(0))
+///     .group([t.grade.key(f.grade), t.pieces.sum(f.stock), t.items.count()])
+///     .sort(t.pieces.desc())
+///     .all()?
+/// ```
+///
+/// Without a key, all documents are one group. A sort, a skip or a limit before `group` selects the
+/// documents, and one after it selects the groups.
+pub fn Find.group<M, R>(q: Find<M, M>, columns: [Column<M, R>]) -> Group<M, R> from {} {
+    Group { source: q.clone(), columns: [ c.clone() for c in columns ], kept: every(), order: bson.doc(), maximum: .None }
+}
+
+/// Keeps only the groups that match: `.having(t.pieces.gt(100))`. A second call adds a condition.
+pub fn Group.having<M, R>(move g: Group<M, R>, filter: Filter<R>) -> Group<M, R> {
+    g.kept = if g.kept.query.is_empty() { filter.clone() } else { g.kept.and(filter) }
+    g
+}
+
+/// Adds a sort by a field of the result. The next call applies to groups that are equal in this one.
+pub fn Group.sort<M, R>(move g: Group<M, R>, order: Order<R>) -> Group<M, R> {
+    g.order.insert(order.path, order.direction)
+    g
+}
+
+/// Returns `n` groups or less. 0 returns no groups and sends nothing.
+pub fn Group.limit<M, R>(move g: Group<M, R>, n: u64) -> Group<M, R> {
+    g.maximum = .Some(n)
+    g
+}
+
+/// The groups. Without a limit, it fails with [[Error.TooMany]] if there are more than
+/// [[MAX_WITHOUT_LIMIT]]. No documents make no groups, also without a key.
+///
+/// It fails with [[Error.Invalid]] if a necessary field of `R` has no column.
+pub fn Group.all<M: Model, R: Nested + bson.Decode>(g: Group<M, R>) -> Vec<R> from {} needs { Store } fails { Error } {
+    check_columns(g.columns)?
+    if g.maximum == .Some(0) || g.source.maximum == .Some(0) { return [] }
+    let documents = aggregate<M>(stages(g, g.maximum ?? (MAX_WITHOUT_LIMIT + 1)))?
+    if g.maximum is .None && documents.len() > MAX_WITHOUT_LIMIT { fail .TooMany { limit: MAX_WITHOUT_LIMIT } }
+    let out: Vec<R> = Vec.with_capacity(documents.len())
+    for d in documents { out.push(read_document<R>(d)?) }
+    out
+}
+
+/// The first group. Use it with a sort, or if there is no key.
+pub fn Group.first<M: Model, R: Nested + bson.Decode>(g: Group<M, R>) -> Option<R> from {} needs { Store } fails { Error } {
+    let one = g.clone()
+    one.maximum = if g.maximum == .Some(0) { .Some(0) } else { .Some(1) }
+    let found = one.all()?
+    let r = found.pop() catch { NotFound {} => return .None }
+    .Some(r)
+}
+
+priv fn aggregate<M: Model>(pipeline: Vec<bson.Document>) -> Vec<bson.Document> from {} needs { Store } fails { Error } {
+    try { Store.aggregate(AggregateCommand { collection: Model.collection<M>(), pipeline: pipeline.clone() })? } catch { e => fail from_store(e) }
+}
+
+/// All checks of the columns, before a command.
+priv fn check_columns<M, R: Nested>(columns: Vec<Column<M, R>>) fails { Error } {
+    let shapes = Nested.shape<R>()
+    let seen: Vec<str> = []
+    for c in columns {
+        if c.target.contains(".") { fail .Invalid { field: c.target.clone(), rule: "a field of the result, not of a nested struct" } }
+        if seen.contains(c.target) { fail .Invalid { field: c.target.clone(), rule: "one column for each field" } }
+        seen.push(c.target.clone())
+        for s in shapes {
+            if s.name == c.target && c.nullable && !s.optional { fail .Invalid { field: c.target.clone(), rule: "an optional field, because a group can have no value" } }
+        }
+    }
+    for s in shapes {
+        if s.necessary && !seen.contains(s.name) { fail .Invalid { field: s.name.clone(), rule: "a column for each necessary field" } }
+    }
+}
+
+/// The documents of a read, as the first stages of a pipeline.
+priv fn source_stages<M>(q: Find<M, M>) -> Vec<bson.Document> from {} {
+    let out: Vec<bson.Document> = []
+    if !q.filter.query.is_empty() { out.push(bson.doc().with(r"$match", q.filter.query)) }
+    if !q.order.is_empty() { out.push(bson.doc().with(r"$sort", q.order)) }
+    if q.skipped != 0 { out.push(bson.doc().with(r"$skip", q.skipped)) }
+    if q.maximum is .Some(n) { out.push(bson.doc().with(r"$limit", n)) }
+    out
+}
+
+priv fn stages<M, R>(g: Group<M, R>, limit: u64) -> Vec<bson.Document> from {} {
+    let out = source_stages(g.source)
+    // Names of our own, because MongoDB refuses some names in a group.
+    let (keys, values, shape) = (bson.doc(), bson.doc(), bson.doc().with("_id", 0i32))
+    for i in 0..g.columns.len() {
+        let c = g.columns[i].clone()
+        if c.shared {
+            keys.push("k$i", c.value)
+            shape.push(c.target, "$$_id.k$i")
+        } else {
+            values.push("v$i", c.value)
+            shape.push(c.target, "$$v$i")
+        }
+    }
+    let group = if keys.is_empty() { bson.doc().with_value("_id", .Null) } else { bson.doc().with("_id", keys) }
+    for e in values.entries() { group.push(e.key, e.value) }
+    out.push(bson.doc().with(r"$group", group))
+    out.push(bson.doc().with(r"$project", shape))
+    if !g.kept.query.is_empty() { out.push(bson.doc().with(r"$match", g.kept.query)) }
+    if !g.order.is_empty() { out.push(bson.doc().with(r"$sort", g.order)) }
+    out.push(bson.doc().with(r"$limit", limit))
+    out
+}
+
+// One total of a read
+
+/// One value for all documents of a read. `.None` if there are no documents, or if it is null.
+priv fn total<M: Model>(q: Find<M, M>, name: str, path: str) -> Option<bson.Value> from {} needs { Store } fails { Error } {
+    if q.maximum == .Some(0) { return .None }
+    let pipeline = source_stages(q)
+    pipeline.push(bson.doc().with(r"$group", bson.doc().with_value("_id", .Null).with("total", operation(name, path))))
+    let documents = aggregate<M>(pipeline)?
+    if documents.is_empty() { return .None }
+    match documents[0].get_view("total") {
+        .Some(v) => if v.is_null() { .None } else { .Some(v.to_owned()) },
+        .None => .None,
+    }
+}
+
+priv fn read_total<V: bson.Decode>(v: bson.Value, path: str) -> V from {} fails { Error } {
+    try { bson.Decode.from_bson<V>(v)? } catch { e => fail .BadDocument { id: "", path: path.clone(), problem: "$e" } }
+}
+
+/// The sum of a number in all documents of the read: `Item.find(filter).sum(f.stock)`. It is 0 without
+/// documents. If the sum does not fit the type, it fails with [[Error.BadDocument]].
+pub fn Find.sum<M: Model, V: Number + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> V from {} needs { Store } fails { Error } {
+    read_total<V>(total(q, r"$sum", field.path)? ?? bson.Value.Int32(0), field.path)?
+}
+
+/// The average of a number in all documents of the read. `.None` if no document has the field.
+pub fn Find.average<M: Model, V: Number>(q: Find<M, M>, field: Field<M, V>) -> Option<f64> from {} needs { Store } fails { Error } {
+    let .Some(v) = total(q, r"$avg", field.path)? else { return .None }
+    .Some(read_total<f64>(v, field.path)?)
+}
+
+/// The smallest value in all documents of the read. `.None` if no document has the field.
+pub fn Find.smallest<M: Model, V: Ordered + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Option<V> from {} needs { Store } fails { Error } {
+    let .Some(v) = total(q, r"$min", field.path)? else { return .None }
+    .Some(read_total<V>(v, field.path)?)
+}
+
+/// The largest value in all documents of the read. `.None` if no document has the field.
+pub fn Find.largest<M: Model, V: Ordered + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Option<V> from {} needs { Store } fails { Error } {
+    let .Some(v) = total(q, r"$max", field.path)? else { return .None }
+    .Some(read_total<V>(v, field.path)?)
+}
+
+/// The different values of a field, smallest one first. It leaves out documents without the field, and
+/// fails with [[Error.TooMany]] if there are more than [[MAX_WITHOUT_LIMIT]] values. For more, use
+/// [[Find.group]] with a key and a limit.
+pub fn Find.distinct<M: Model, V: bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Vec<V> from {} needs { Store } fails { Error } {
+    if q.maximum == .Some(0) { return [] }
+    let pipeline = source_stages(q)
+    pipeline.push(bson.doc().with(r"$group", bson.doc().with("_id", "$$${field.path}")))
+    pipeline.push(bson.doc().with(r"$match", bson.doc().with("_id", bson.doc().with_value(r"$ne", .Null))))
+    pipeline.push(bson.doc().with(r"$sort", bson.doc().with("_id", 1i32)))
+    pipeline.push(bson.doc().with(r"$limit", MAX_WITHOUT_LIMIT + 1))
+    let documents = aggregate<M>(pipeline)?
+    if documents.len() > MAX_WITHOUT_LIMIT { fail .TooMany { limit: MAX_WITHOUT_LIMIT } }
+    let out: Vec<V> = Vec.with_capacity(documents.len())
+    for d in documents { if d.get_view("_id") is .Some(v) { out.push(read_total<V>(v.to_owned(), field.path)?) } }
+    out
+}
+
+/// One field of a struct with `@derive(typeo.Nested)`.
+@derive(Eq, Show)
+pub struct Shape {
+    pub name: str,
+    /// The type is an `Option`.
+    pub optional: bool,
+    /// It is not optional and has no default.
+    pub necessary: bool,
+}
+
+/// Called by the code that `@derive(typeo.Nested)` writes. Not for direct use. `kind` is `optional`,
+/// `necessary` or `default`.
+pub fn Shape.derived(name: str, kind: str) -> Shape from {} { Shape { name: name.clone(), optional: kind == "optional", necessary: kind == "necessary" } }

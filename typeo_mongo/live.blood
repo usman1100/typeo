@@ -78,7 +78,10 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
 
     fn aggregate(c: typeo.AggregateCommand) -> Vec<bson.Document> fails { typeo.StoreError } {
         let items = db.collection(c.collection)
-        try { items.aggregate(c.pipeline)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+        try { items.aggregate(c.pipeline)?.all<bson.Document>()? } catch {
+            // Only these two stages write. A read changes nothing, so its outcome is never unknown.
+            e => fail if writes(c.pipeline) { store_error(e) } else { read_error(e) },
+        }
     }
 
     fn list_indexes(collection: str) -> Vec<bson.Document> fails { typeo.StoreError } {
@@ -107,6 +110,11 @@ priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Rand
     let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Failed { message: "no random bytes for new IDs: $e" } }
     let process = [seed[0], seed[1], seed[2], seed[3], seed[4]]
     std.sync.Mutex.new(bson.ObjectIdGenerator.new(process, std.bytes.load_u32_le(seed, 4)))
+}
+
+priv fn writes(pipeline: Vec<bson.Document>) -> bool {
+    for stage in pipeline { if stage.contains(r"$out") || stage.contains(r"$merge") { return true } }
+    false
 }
 
 /// A read changes nothing, so its outcome is never unknown.

@@ -1,0 +1,81 @@
+/// Groups and totals, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Nested, Eq, Show)
+struct NoteTotal {
+    title: str,
+    day: Option<bson.DateTime>,
+    size: i64,
+    mean: Option<f64>,
+    most: Option<i64>,
+    notes: u64 = 0,
+}
+
+priv fn pipeline() -> str needs { typeo.RecorderControl } {
+    let sent = typeo.RecorderControl.sent()
+    if sent[sent.len() - 1] is .Aggregate(c) { std.text.join([ s.to_json() for s in c.pipeline ], "\n") } else { "" }
+}
+
+test "a group sends the documents, the totals and the groups in this order" {
+    provide { typeo.Recorder } {
+        let (f, t, l) = (Note.fields(), NoteTotal.fields(), Login.fields())
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("title", "a").with("size", 7i64).with("notes", 2i32).with_value("mean", .Null)]))
+        let all = Note.find(f.size.gt(1)).sort(f.size.desc()).limit(50)
+            .group([t.title.key(f.title), t.size.sum(f.size), t.mean.average(f.size), t.notes.count()])
+            .having(t.size.gt(5)).having(t.notes.lt(9)).sort(t.size.desc()).limit(3).all()?
+        assert all == [NoteTotal { title: "a", day: .None, size: 7, mean: .None, most: .None, notes: 2 }]
+        assert pipeline() == r#"{"$match":{"size":{"$gt":1}}}
+{"$sort":{"size":-1}}
+{"$limit":50}
+{"$group":{"_id":{"k0":"$title"},"v1":{"$sum":"$size"},"v2":{"$avg":"$size"},"v3":{"$sum":1}}}
+{"$project":{"_id":0,"title":"$_id.k0","size":"$v1","mean":"$v2","notes":"$v3"}}
+{"$match":{"$and":[{"size":{"$gt":5}},{"notes":{"$lt":9}}]}}
+{"$sort":{"size":-1}}
+{"$limit":3}"#
+        typeo.RecorderControl.reply(.Documents([]))
+        assert Login.find(typeo.every()).group([t.day.key_date(l.made_at, .Month, "Asia/Karachi"), t.title.key(l.name), t.size.sum(l.count)]).first()? is .None
+        assert pipeline().contains(r#""k0":{"$dateTrunc":{"date":"$made_at","unit":"month","timezone":"Asia/Karachi"}}"#)
+        assert pipeline().ends_with(r#"{"$limit":1}"#)
+    }
+}
+
+/// The field of the error of a group that must send nothing.
+priv fn wrong_group(columns: Vec<typeo.Column<Note, NoteTotal>>) -> str needs { typeo.Store, typeo.RecorderControl } {
+    let result = try Note.find(typeo.every()).group(columns).all()
+    if !typeo.RecorderControl.sent().is_empty() { return "it was sent" }
+    if result is .Err(.Invalid { field, .. }) { field.clone() } else { "a different result" }
+}
+
+test "wrong columns are not sent" {
+    provide { typeo.Recorder } {
+        let (f, t) = (Note.fields(), NoteTotal.fields())
+        assert wrong_group([t.title.key(f.title)]) == "size"
+        assert wrong_group([t.title.key(f.title), t.size.sum(f.size), t.size.count()]) == "size"
+        // A group can have no value, so the field must be optional.
+        assert wrong_group([t.title.key(f.title), t.size.largest(f.size)]) == "size"
+        assert Note.find(typeo.every()).group([t.title.key(f.title), t.size.sum(f.size)]).limit(0).all()?.is_empty()
+        assert typeo.RecorderControl.sent().is_empty()
+    }
+}
+
+test "totals of a read" {
+    provide { typeo.Recorder } {
+        let f = Note.fields()
+        for v in [bson.Value.Int64(9), .Double(2.5), .Null, .Str("z"), .Double(1.0e30)] {
+            typeo.RecorderControl.reply(.Documents([bson.doc().with_value("_id", .Null).with_value("total", v.clone())]))
+        }
+        let q = Note.find(f.size.gt(1))
+        assert q.sum(f.size)? == 9 && q.average(f.size)? == .Some(2.5) && q.smallest(f.size)? is .None && q.largest(f.title)? == .Some("z")
+        assert pipeline() == "{\"$$match\":{\"size\":{\"$$gt\":1}}}\n{\"$$group\":{\"_id\":null,\"total\":{\"$$max\":\"$$title\"}}}"
+        // MongoDB changes a sum that is too large into a double.
+        assert (try q.sum(f.size)) is .Err(.BadDocument { path, .. }) && path == "size"
+        typeo.RecorderControl.reply(.Documents([]))
+        assert q.sum(f.size)? == 0
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", "a"), bson.doc().with("_id", "b")]))
+        assert q.distinct(f.title)? == ["a", "b"]
+        let sent = typeo.RecorderControl.sent().len()
+        let none = q.limit(0)
+        assert none.sum(f.size)? == 0 && none.average(f.size)? is .None && none.distinct(f.title)?.is_empty()
+        assert typeo.RecorderControl.sent().len() == sent
+    }
+}
