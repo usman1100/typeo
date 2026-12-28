@@ -1,0 +1,71 @@
+/// The live layer.
+namespace typeo.mongo
+
+/// Sends the commands of typeo to one database.
+///
+/// ```blood
+/// let client = mongo.Client.connect(url)?
+/// defer client.close()
+/// provide { typeo.mongo.Live(client.database("shop")) } { .. }
+/// ```
+///
+/// For a transaction, use the database of a session: `typeo.mongo.Live(session.database("shop"))`.
+/// The layer fails if the system has no random bytes for new IDs.
+pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.StoreError } {
+    let ids: std.sync.Mutex<bson.ObjectIdGenerator> = new_ids()?
+
+    fn new_id() -> bson.ObjectId {
+        let seconds = std.num.clamp(std.sys.Clock.wall().ns / 1_000_000_000, 0, std.u32.MAX.to_i64()).to_u32()
+        ids.with { mut g => g.next(seconds) }
+    }
+
+    fn find(c: typeo.FindCommand) -> Vec<bson.Document> fails { typeo.StoreError } {
+        // The cursor borrows the collection, so the collection needs a name.
+        let items = db.collection(c.collection)
+        let options = mongo.FindOptions { sort: c.sort.clone(), skip: c.skip, limit: c.limit }
+        try { items.find(c.filter, options)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+    }
+
+    fn count(c: typeo.CountCommand) -> u64 fails { typeo.StoreError } {
+        try { db.collection(c.collection).count_documents(c.filter)? } catch { e => fail store_error(e) }
+    }
+
+    fn insert(c: typeo.InsertCommand) fails { typeo.StoreError } {
+        try { let _ = db.collection(c.collection).insert_one(c.document)? } catch { e => fail store_error(e) }
+    }
+
+    fn update(c: typeo.UpdateCommand) -> typeo.UpdateCounts fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        let r = try {
+            if c.many { items.update_many(c.filter, c.update)? } else { items.update_one(c.filter, c.update)? }
+        } catch { e => fail store_error(e) }
+        typeo.UpdateCounts { matched: r.matched, modified: r.modified }
+    }
+
+    fn delete(c: typeo.DeleteCommand) -> u64 fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        try { if c.many { items.delete_many(c.filter)? } else { items.delete_one(c.filter)? } } catch { e => fail store_error(e) }
+    }
+}
+
+priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Random } fails { typeo.StoreError } {
+    let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Failed { message: "no random bytes for new IDs: $e" } }
+    let process = [seed[0], seed[1], seed[2], seed[3], seed[4]]
+    std.sync.Mutex.new(bson.ObjectIdGenerator.new(process, std.bytes.load_u32_le(seed, 4)))
+}
+
+priv fn store_error(e: mongo.Error) -> typeo.StoreError {
+    if e.is_duplicate_key() { return .Duplicate { index: index_name("$e") } }
+    if e.is_outcome_unknown() { return .OutcomeUnknown }
+    .Failed { message: "$e" }
+}
+
+/// The index in a message such as `.. collection: shop.items index: sku_1 dup key: { sku: "B-10" }`.
+/// The server gives the name only in this text. Without it, the result is empty.
+priv fn index_name(message: str) -> str {
+    let label = " index: "
+    let at = message.find(label) ?? return ""
+    let rest = message[at + label.len()..message.len()]
+    let end = rest.find(" dup key") ?? return ""
+    rest[0..end].clone()
+}

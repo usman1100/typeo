@@ -1,0 +1,4 @@
+// error: found `str`
+namespace cases
+
+pub fn set_wrong_type() -> typeo.Update<Item, Item.Patch> from {} { Item.update_one(typeo.every()).set(.{ stock: .Set("5") }) }

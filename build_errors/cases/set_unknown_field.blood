@@ -1,0 +1,4 @@
+// error: stok
+namespace cases
+
+pub fn set_unknown_field() -> typeo.Update<Item, Item.Patch> from {} { Item.update_one(typeo.every()).set(.{ stok: .Set(5) }) }

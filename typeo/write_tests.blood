@@ -1,0 +1,141 @@
+/// Inserts, updates and deletes, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "parts")
+struct Part {
+    @typeo.Model(id)
+    id: typeo.Id<Part>,
+    @typeo.Model(min_len: 2, max_len: 4)
+    sku: str,
+    @typeo.Model(min: 0, max: 100)
+    stock: i64 = 0,
+    @typeo.Model(min: 0)
+    price: f64 = 1.5,
+    shelf: Stock = Stock(7),
+    tags: Vec<str> = ["new"],
+    @typeo.Model(max_len: 3)
+    note: Option<str>,
+}
+
+priv fn counts(n: u64) -> typeo.Reply { .Updated(typeo.UpdateCounts { matched: n, modified: n }) }
+
+/// The error of an insert that must send nothing.
+priv fn refused(new: Part.New) -> typeo.Error needs { typeo.Store, typeo.RecorderControl } {
+    match (try Part.insert(new).run()) {
+        .Ok(_) => .Store { message: "the insert was accepted" },
+        .Err(e) => if typeo.RecorderControl.sent().is_empty() { e } else { .Store { message: "the insert was sent" } },
+    }
+}
+
+test "insert stores the defaults and returns the document" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Inserted)
+        let made = Part.insert(.{ sku: "B-10" }).run()?
+        assert made.id.to_hex() == "000000000000000000000001"
+        assert made.stock == 0 && made.price == 1.5 && made.shelf == Stock(7) && made.tags == ["new"] && made.note is .None
+        let document = bson.to_document(made)?
+        assert document.to_json() == r#"{"_id":{"$oid":"000000000000000000000001"},"sku":"B-10","stock":0,"price":1.5,"shelf":7,"tags":["new"]}"#
+        assert typeo.RecorderControl.sent() == [.Insert(typeo.InsertCommand { collection: "parts", document })]
+    }
+}
+
+test "insert keeps the values and the ID that the user gives" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Inserted)
+        let id: typeo.Id<Part> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let made = Part.insert(.{ id: .Some(id), sku: "B-10", stock: 5, shelf: .Some(0), tags: .Some([]), note: .Some("old") }).run()?
+        assert made == Part { id, sku: "B-10", stock: 5, shelf: Stock(0), tags: [], note: .Some("old") }
+    }
+}
+
+test "a value that breaks a rule is not sent" {
+    provide { typeo.Recorder } {
+        assert refused(.{ sku: "B-10", stock: -1 }) == .Invalid { field: "stock", rule: "min 0" }
+        assert refused(.{ sku: "B-10", stock: 101 }) == .Invalid { field: "stock", rule: "max 100" }
+        assert refused(.{ sku: "B-10", price: -0.5 }) == .Invalid { field: "price", rule: "min 0" }
+        assert refused(.{ sku: "B-10", price: 0.0 / 0.0 }) == .Invalid { field: "price", rule: "min 0" }
+        assert refused(.{ sku: "B" }) == .Invalid { field: "sku", rule: "min_len 2" }
+        assert refused(.{ sku: "B-100" }) == .Invalid { field: "sku", rule: "max_len 4" }
+        assert refused(.{ sku: "B-10", note: .Some("long") }) == .Invalid { field: "note", rule: "max_len 3" }
+        assert refused(.{ sku: "B-10", shelf: .Some(-1) }) is .Invalid { field, rule } && field == "shelf" && rule.contains("self >= 0")
+    }
+}
+
+test "the limits of a rule are correct values, and a length counts characters" {
+    provide { typeo.Recorder } {
+        for _i in 0..3 { typeo.RecorderControl.reply(.Inserted) }
+        Part.insert(.{ sku: "ab", stock: 0 }).run()?
+        Part.insert(.{ sku: "abcd", stock: 100 }).run()?
+        Part.insert(.{ sku: "żółć" }).run()?
+        assert typeo.RecorderControl.sent().len() == 3
+    }
+}
+
+test "update writes only the operators and the fields that it needs" {
+    provide { typeo.Recorder } {
+        for _i in 0..2 { typeo.RecorderControl.reply(counts(1)) }
+        let f = Part.fields()
+        let id: typeo.Id<Part> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let sale = Part.update_one(f.id.eq(id).and(f.stock.gte(2))).inc(f.stock, -2).run()?
+        assert sale.matched == 1
+        Part.update_many(f.stock.lt(1)).set(.{ sku: .Set("C-1"), shelf: .Set(3), note: .Clear }).inc(f.stock, 1).run()?
+        let sent = typeo.RecorderControl.sent()
+        assert sent[0] is .Update(c) && !c.many && c.update.to_json() == r#"{"$inc":{"stock":-2}}"#
+        assert sent[0] is .Update(c) && c.filter == f.id.eq(id).and(f.stock.gte(2)).document()
+        assert sent[1] is .Update(c) && c.many && c.collection == "parts"
+        assert sent[1] is .Update(c) && c.update.to_json() == r#"{"$set":{"sku":"C-1","shelf":3},"$unset":{"note":""},"$inc":{"stock":1}}"#
+    }
+}
+
+test "array changes use their own operators, one for each field" {
+    provide { typeo.Recorder } {
+        for _i in 0..3 { typeo.RecorderControl.reply(counts(1)) }
+        let tags = Part.fields().tags
+        let all: typeo.Filter<Part> = typeo.every()
+        Part.update_one(all).push(tags, "a").run()?
+        Part.update_one(all).add_to_set(tags, "a").run()?
+        Part.update_one(all).pull(tags, "a").run()?
+        let updates = [if c is .Update(u) { u.update.to_json() } else { "" } for c in typeo.RecorderControl.sent()]
+        assert updates == [r#"{"$push":{"tags":"a"}}"#, r#"{"$addToSet":{"tags":"a"}}"#, r#"{"$pull":{"tags":{"$eq":"a"}}}"#]
+        assert (try Part.update_one(all).push(tags, "a").pull(tags, "b").run()) is .Err(.Invalid { field, .. }) && field == "tags"
+        assert typeo.RecorderControl.sent().len() == 3
+    }
+}
+
+test "a wrong update is not sent" {
+    provide { typeo.Recorder } {
+        let f = Part.fields()
+        let all: typeo.Filter<Part> = typeo.every()
+        assert (try Part.update_many(all).set(.{ stock: .Set(-1) }).run()) == .Err(.Invalid { field: "stock", rule: "min 0" })
+        assert (try Part.update_many(all).set(.{ note: .Set("long") }).run()) == .Err(.Invalid { field: "note", rule: "max_len 3" })
+        assert (try Part.update_many(all).set(.{ shelf: .Set(-1) }).run()) is .Err(.Invalid { field, .. }) && field == "shelf"
+        assert (try Part.update_many(all).set(.{ stock: .Set(1) }).inc(f.stock, 1).run()) is .Err(.Invalid { field, .. }) && field == "stock"
+        assert (try Part.update_many(all).inc(f.stock, 1).inc(f.stock, 1).run()) is .Err(.Invalid { field, .. }) && field == "stock"
+        assert (try Part.update_many(all).set(.{}).run()) is .Err(.Invalid { .. })
+        assert (try Wide.update_many(typeo.every()).inc(Wide.fields().id, 1).run()) is .Err(.Invalid { field, .. }) && field == "_id"
+        assert typeo.RecorderControl.sent().is_empty()
+    }
+}
+
+test "delete sends its filter" {
+    provide { typeo.Recorder } {
+        for _i in 0..2 { typeo.RecorderControl.reply(.Count(3)) }
+        let f = Part.fields()
+        assert Part.delete_many(f.stock.eq(0)).run()? == 3
+        Part.delete_one(typeo.every()).run()?
+        let first = typeo.DeleteCommand { collection: "parts", filter: f.stock.eq(0).document(), many: true }
+        let second = typeo.DeleteCommand { collection: "parts", filter: bson.doc(), many: false }
+        assert typeo.RecorderControl.sent() == [.Delete(first), .Delete(second)]
+    }
+}
+
+test "a write is sent one time, and its error keeps its meaning" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Failure(.OutcomeUnknown))
+        typeo.RecorderControl.reply(.Failure(.Duplicate { index: "sku_1" }))
+        assert (try Part.update_one(typeo.every()).inc(Part.fields().stock, 1).run()) == .Err(.OutcomeUnknown)
+        assert (try Part.insert(.{ sku: "B-10" }).run()) == .Err(.Duplicate { index: "sku_1" })
+        assert typeo.RecorderControl.sent().len() == 2
+    }
+}

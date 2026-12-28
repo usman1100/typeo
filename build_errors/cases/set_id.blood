@@ -1,0 +1,4 @@
+// error: id
+namespace cases
+
+pub fn set_id() -> typeo.Update<Item, Item.Patch> from {} { Item.update_one(typeo.every()).set(.{ id: .Unchanged }) }

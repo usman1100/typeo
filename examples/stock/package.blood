@@ -1,0 +1,15 @@
+/// Sells parts from a stock, and never sells a part that is not there.
+Package {
+    name: "stock"
+    entry: "stock.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio]
+    deps: [
+        Dep {
+            name: "mongo"
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
+            caps: [.Clock, .Fs, .Net, .Random]
+        }
+        Dep { name: "typeo", caps: [] }
+        Dep { name: "typeo.mongo", caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

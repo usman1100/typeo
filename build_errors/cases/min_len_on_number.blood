@@ -1,0 +1,11 @@
+// error: `min_len` needs text
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct MinLenOnNumber {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(min_len: 1)
+    pub n: i64,
+}

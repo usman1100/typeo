@@ -1,0 +1,177 @@
+/// Behavior that only a real MongoDB server can show. `scripts/live.sh` starts a server and runs
+/// these tests. Without `TYPEO_TEST_URL` they fail, so `blood test --skip-tag live` leaves them out.
+namespace typeo.mongo.live
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "items")
+struct Item {
+    @typeo.Model(id)
+    id: typeo.Id<Item>,
+    @typeo.Model(min_len: 1)
+    sku: str,
+    @typeo.Model(min: 0)
+    stock: i64 = 0,
+    note: Option<str>,
+    tags: Vec<str> = [],
+}
+
+/// `TYPEO_TEST_URL` is not set.
+@derive(Show)
+struct NoServer { fix: str }
+
+/// Connects to an empty database, which each test names for itself.
+priv fn fresh(name: str) -> mongo.Client needs { mongo.Io, std.sys.Env } fails { mongo.Error, NoServer } {
+    let url = std.sys.Env.var("TYPEO_TEST_URL") ?? fail NoServer { fix: "run scripts/live.sh, or use --skip-tag live" }
+    let client = mongo.Client.connect(url)?
+    errdefer client.close()
+    client.database(name).drop()?
+    client
+}
+
+@tag("live")
+test "live: a document survives a write and a read" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_round")?
+        defer client.close()
+        let db = client.database("typeo_round")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let bolt = Item.insert(.{ sku: "B-10", stock: 5, note: .Some("żółć") }).run()?
+            let nut = Item.insert(.{ sku: "N-1" }).run()?
+            assert Item.find(f.id.eq(bolt.id)).first()? == .Some(bolt.clone())
+            assert Item.find(typeo.every()).sort(f.stock.asc()).all()? == [nut.clone(), bolt.clone()]
+            assert Item.find(typeo.every()).sort(f.stock.asc()).skip(1).limit(1).all()? == [bolt.clone()]
+            assert Item.find(typeo.every()).count()? == 2
+            Item.update_one(f.id.eq(bolt.id)).set(.{ sku: .Set("B-11"), note: .Clear }).run()?
+            assert Item.find(f.id.eq(bolt.id)).first()? == .Some(Item { id: bolt.id, sku: "B-11", stock: 5, note: .None, tags: [] })
+            assert Item.find(f.note.is_missing()).count()? == 2
+            assert Item.delete_many(typeo.every()).run()? == 2
+            assert Item.find(typeo.every()).first()? is .None
+        }
+    }
+}
+
+@tag("live")
+test "live: the server agrees with each filter" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_filters")?
+        defer client.close()
+        let db = client.database("typeo_filters")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            for n in 1..=5i64 { Item.insert(.{ sku: "s$n", stock: n, note: if n == 5 { .Some("x") } else { .None } }).run()? }
+            let page = Item.find(typeo.every()).sort(f.stock.desc()).skip(1).limit(2).all()?
+            assert [item.stock for item in page] == [4, 3]
+            assert Item.find(f.stock.eq(3)).count()? == 1
+            assert Item.find(f.stock.ne(3)).count()? == 4
+            assert Item.find(f.stock.lt(3)).count()? == 2
+            assert Item.find(f.stock.lte(3)).count()? == 3
+            assert Item.find(f.stock.gt(3)).count()? == 2
+            assert Item.find(f.stock.gte(3)).count()? == 3
+            assert Item.find(f.stock.one_of([1, 5, 9])).count()? == 2
+            assert Item.find(f.stock.one_of([])).count()? == 0
+            assert Item.find(f.stock.gte(2).and(f.stock.lt(4))).count()? == 2
+            assert Item.find(f.stock.lt(2).or(f.stock.gt(4))).count()? == 2
+            assert Item.find(f.stock.lt(2).not()).count()? == 4
+            assert Item.find(typeo.every<Item>().and(f.stock.eq(1))).count()? == 1
+            // `$ne` also selects the documents that do not have the field.
+            assert Item.find(f.note.ne("x")).count()? == 4
+            assert Item.find(f.sku.eq(r#"{"$ne": null}"#)).count()? == 0
+        }
+    }
+}
+
+@tag("live")
+test "live: array changes" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_arrays")?
+        defer client.close()
+        let db = client.database("typeo_arrays")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let bolt = Item.insert(.{ sku: "B-10" }).run()?
+            for tag in ["a", "b", "a"] { Item.update_one(f.id.eq(bolt.id)).push(f.tags, tag).run()? }
+            for tag in ["b", "c"] { Item.update_one(f.id.eq(bolt.id)).add_to_set(f.tags, tag).run()? }
+            assert Item.find(typeo.every()).first()?.unwrap_or(bolt.clone()).tags == ["a", "b", "a", "c"]
+            Item.update_one(f.id.eq(bolt.id)).pull(f.tags, "a").run()?
+            assert Item.find(typeo.every()).first()?.unwrap_or(bolt).tags == ["b", "c"]
+        }
+    }
+}
+
+@tag("live")
+test "live: a unique index refuses a second document" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_unique")?
+        defer client.close()
+        let db = client.database("typeo_unique")
+        db.collection("items").create_index(bson.doc().with("sku", 1i32), mongo.IndexOptions { unique: true })?
+        provide { typeo.mongo.Live(db) } {
+            let bolt = Item.insert(.{ sku: "B-10" }).run()?
+            assert (try Item.insert(.{ sku: "B-10" }).run()) == .Err(.Duplicate { index: "sku_1" })
+            assert (try Item.insert(.{ id: .Some(bolt.id), sku: "other" }).run()) == .Err(.Duplicate { index: "_id_" })
+            assert Item.find(typeo.every()).count()? == 1
+        }
+    }
+}
+
+/// Buys one piece through a layer of its own. The result is 0 if there is no piece.
+priv fn buy_one(db: mongo.Database, id: typeo.Id<Item>) -> u64 needs { mongo.Io } fails { typeo.Error } {
+    try {
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            Item.update_one(f.id.eq(id).and(f.stock.gte(1))).inc(f.stock, -1).run()?.matched
+        }
+    } catch {
+        typeo.StoreError.Failed { message } => fail .Store { message },
+        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
+        _ => ?,
+    }
+}
+
+@tag("live")
+test "live: sales at the same time cannot sell the same piece" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let client = fresh("typeo_race")?
+        defer client.close()
+        let db = client.database("typeo_race")
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            let bolt = Item.insert(.{ sku: "B-10", stock: 5 }).run()?
+            let buyers: Vec<u64> = [n for n in 0..40u64]
+            let sales = std.tasks.par_map(buyers) { _n => try buy_one(db, bolt.id) }
+            let total: u64 = 0
+            for sale in sales {
+                match sale {
+                    .Ok(n) => { total += n },
+                    .Err(e) => fail e.clone(),
+                }
+            }
+            assert total == 5
+            assert Item.find(f.id.eq(bolt.id)).first()?.unwrap_or(bolt).stock == 0
+        }
+    }
+}
+
+@tag("live")
+test "live: an aborted transaction leaves no document" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_transaction")?
+        defer client.close()
+        let outside = client.database("typeo_transaction")
+        outside.create_collection("items")?
+        let session = client.start_session()?
+        defer session.close()
+        let inside = session.database("typeo_transaction")
+        for keep in [false, true] {
+            session.begin()?
+            provide { typeo.mongo.Live(inside) } {
+                Item.insert(.{ sku: "B-10" }).run()?
+                assert Item.find(typeo.every()).count()? == 1
+            }
+            provide { typeo.mongo.Live(outside) } { assert Item.find(typeo.every()).count()? == 0 }
+            if keep { session.commit()? } else { session.abort() }
+        }
+        provide { typeo.mongo.Live(outside) } { assert Item.find(typeo.every()).count()? == 1 }
+    }
+}

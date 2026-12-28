@@ -6,58 +6,99 @@ namespace typeo
 pub enum Command {
     Find(FindCommand),
     Count(CountCommand),
+    Insert(InsertCommand),
+    Update(UpdateCommand),
+    Delete(DeleteCommand),
+}
+
+/// An answer that a test prepares for the [[Recorder]].
+pub enum Reply {
+    /// For `find`.
+    Documents(Vec<bson.Document>),
+    /// For `count`, and the number of deleted documents for `delete`.
+    Count(u64),
+    /// For `insert`.
+    Inserted,
+    /// For `update`.
+    Updated(UpdateCounts),
+    /// The next command fails, whatever it is.
+    Failure(StoreError),
 }
 
 /// Controls the [[Recorder]] from a test.
 pub service RecorderControl {
-    /// The documents for the next `find` that has no answer.
-    fn reply_documents(documents: Vec<bson.Document>)
-    /// The result of the next `count` that has no answer.
-    fn reply_count(n: u64)
+    /// Adds the answer for the next command that has none.
+    fn reply(answer: Reply)
     /// The commands, first one first.
     fn sent() -> Vec<Command>
 }
 
 priv struct Recording {
-    priv documents: Vec<Vec<bson.Document>> = [],
-    priv documents_used: u64 = 0,
-    priv counts: Vec<u64> = [],
-    priv counts_used: u64 = 0,
+    priv replies: Vec<Reply> = [],
     priv sent: Vec<Command> = [],
+    priv ids: u8 = 0,
 }
 
 priv fn new_recording() -> std.sync.Mutex<Recording> { std.sync.Mutex.new(Recording {}) }
 
-/// Records each command and gives the answers that the test prepared. It does not evaluate filters.
-/// A command without a prepared answer fails, so a test cannot pass by accident.
+/// Records the command and takes its answer.
+priv fn answer(state: std.sync.Mutex<Recording>, command: Command) -> Reply from {} fails { StoreError } {
+    let next: Option<Reply> = state.with { mut s =>
+        let at = s.sent.len()
+        s.sent.push(command.clone())
+        s.replies.get_cloned(at)
+    }
+    match move next {
+        .Some(.Failure(e)) => fail e,
+        .Some(reply) => reply,
+        .None => fail .Failed { message: "the test prepared no answer for this command" },
+    }
+}
+
+priv fn wrong_answer() -> StoreError { .Failed { message: "the test prepared an answer for a different command" } }
+
+/// Records each command and gives the answers that the test prepared, in order. It does not
+/// evaluate filters. A command without the correct answer fails, so a test cannot pass by accident.
+///
+/// Its IDs are 000000000000000000000001, 000000000000000000000002, and so on.
 pub layer Recorder: Store, RecorderControl {
     let state: std.sync.Mutex<Recording> = new_recording()
 
-    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError } {
-        let answer: Option<Vec<bson.Document>> = state.with { mut s =>
-            s.sent.push(.Find(c.clone()))
-            let next = s.documents.get_cloned(s.documents_used)
-            s.documents_used += 1
-            next
+    fn new_id() -> bson.ObjectId {
+        let n = state.with { mut s =>
+            s.ids += 1
+            s.ids
         }
-        let .Some(documents) = answer else { fail .Failed { message: "the test prepared no documents for this find" } }
+        let raw: [u8; 12] = [0u8; 12]
+        raw[11] = n
+        bson.ObjectId.from_bytes(raw)
+    }
+
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError } {
+        let .Documents(documents) = answer(state, .Find(c.clone()))? else { fail wrong_answer() }
         documents
     }
 
     fn count(c: CountCommand) -> u64 fails { StoreError } {
-        let answer: Option<u64> = state.with { mut s =>
-            s.sent.push(.Count(c.clone()))
-            let next = s.counts.get_cloned(s.counts_used)
-            s.counts_used += 1
-            next
-        }
-        let .Some(n) = answer else { fail .Failed { message: "the test prepared no result for this count" } }
+        let .Count(n) = answer(state, .Count(c.clone()))? else { fail wrong_answer() }
         n
     }
 
-    fn reply_documents(documents: Vec<bson.Document>) { state.with { mut s => s.documents.push(documents.clone()) } }
+    fn insert(c: InsertCommand) fails { StoreError } {
+        if !(answer(state, .Insert(c.clone()))? is .Inserted) { fail wrong_answer() }
+    }
 
-    fn reply_count(n: u64) { state.with { mut s => s.counts.push(n) } }
+    fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError } {
+        let .Updated(counts) = answer(state, .Update(c.clone()))? else { fail wrong_answer() }
+        counts
+    }
+
+    fn delete(c: DeleteCommand) -> u64 fails { StoreError } {
+        let .Count(n) = answer(state, .Delete(c.clone()))? else { fail wrong_answer() }
+        n
+    }
+
+    fn reply(answer: Reply) { state.with { mut s => s.replies.push(answer.clone()) } }
 
     fn sent() -> Vec<Command> { state.with { mut s => s.sent.clone() } }
 }

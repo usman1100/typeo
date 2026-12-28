@@ -1,0 +1,63 @@
+/// Sells parts from a stock. Set `MONGO_URL` to use a server that is not on this computer.
+namespace stock
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "items")
+pub struct Item {
+    @typeo.Model(id)
+    pub id: typeo.Id<Item>,
+    @typeo.Model(min_len: 1)
+    pub sku: str,
+    pub name: str,
+    @typeo.Model(min: 0)
+    pub stock: i64 = 0,
+    pub note: Option<str>,
+}
+
+/// Sells `pieces` of an item. The result is false if the stock is too small.
+pub fn sell(id: typeo.Id<Item>, pieces: i64) -> bool needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    let sale = Item.update_one(f.id.eq(id).and(f.stock.gte(pieces))).inc(f.stock, -pieces).run()?
+    sale.matched == 1
+}
+
+/// Items that have fewer than `limit` pieces, by name.
+pub fn low_stock(limit: i64) -> Vec<Item> from {} needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    Item.find(f.stock.lt(limit)).sort(f.name.asc()).limit(20).all()?
+}
+
+priv fn show(items: Vec<Item>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for item in items { std.sys.Stdio.write_out("  ${item.name}: ${item.stock}\n")? }
+}
+
+priv fn shop() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys.IoError } {
+    Item.delete_many(typeo.every()).run()?
+    let bolt = Item.insert(.{ sku: "B-10", name: "Bolt", stock: 5 }).run()?
+    Item.insert(.{ sku: "N-10", name: "Nut", stock: 80 }).run()?
+
+    for pieces in [2i64, 2, 2] {
+        let sold = sell(bolt.id, pieces)?
+        std.sys.Stdio.write_out(if sold { "Sold $pieces bolts\n" } else { "Not enough bolts for $pieces\n" })?
+    }
+
+    let f = Item.fields()
+    Item.update_one(f.id.eq(bolt.id)).set(.{ name: .Set("Bolt M6"), note: .Clear }).run()?
+    std.sys.Stdio.write_out("Low stock:\n")?
+    show(low_stock(5)?)?
+
+    match (try Item.insert(.{ sku: "W-10", name: "Washer", stock: -1 }).run()) {
+        .Ok(_) => std.sys.Stdio.write_out("The wrong stock was accepted\n")?,
+        .Err(.Invalid { field, rule }) => std.sys.Stdio.write_out("Refused: ${field} must keep ${rule}\n")?,
+        .Err(e) => fail e,
+    }
+}
+
+pub fn main() fails { mongo.Error, typeo.Error, typeo.StoreError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let client = mongo.Client.connect(std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017")?
+        defer client.close()
+        let db = client.database("typeo_stock_example")
+        provide { typeo.mongo.Live(db) } { shop()? }
+    }
+}

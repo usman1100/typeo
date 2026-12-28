@@ -36,3 +36,6 @@ pub fn typeo.internal.take_or_keep<T: bson.Decode>(v: bson.Value, key: str, mut 
 pub fn typeo.internal.broken<T>(key: str, rule: str) -> T fails { bson.Error } {
     fail .OutOfRange { path: key.clone(), expected: rule.clone() }
 }
+
+/// Drops a value that was read only to check it.
+pub fn typeo.internal.seen<T>(_value: T) {}

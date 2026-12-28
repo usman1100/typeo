@@ -1,0 +1,4 @@
+// error: argument
+namespace cases
+
+pub fn update_without_filter() -> typeo.Update<Item, Item.Patch> from {} { Item.update_many() }

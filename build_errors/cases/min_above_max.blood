@@ -1,0 +1,11 @@
+// error: is larger than
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct MinAboveMax {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(min: 5, max: 1)
+    pub n: i64,
+}

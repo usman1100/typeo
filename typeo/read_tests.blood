@@ -68,7 +68,7 @@ test "text from a user stays a value" {
 
 test "find sends one command and reads the documents" {
     provide { typeo.Recorder } {
-        typeo.RecorderControl.reply_documents([stored()])
+        typeo.RecorderControl.reply(.Documents([stored()]))
         let f = Item.fields()
         let found = Item.find(f.stock.lt(5)).sort(f.name.asc()).sort(f.stock.desc()).skip(3).limit(20).all()?
         assert found == [bolt()]
@@ -79,8 +79,8 @@ test "find sends one command and reads the documents" {
 
 test "first asks for one document" {
     provide { typeo.Recorder } {
-        typeo.RecorderControl.reply_documents([stored()])
-        typeo.RecorderControl.reply_documents([])
+        typeo.RecorderControl.reply(.Documents([stored()]))
+        typeo.RecorderControl.reply(.Documents([]))
         assert Item.find(typeo.every()).first()? == .Some(bolt())
         assert Item.find(typeo.every()).first()? is .None
         let sent = typeo.RecorderControl.sent()
@@ -90,7 +90,7 @@ test "first asks for one document" {
 
 test "count respects skip and limit" {
     provide { typeo.Recorder } {
-        for _i in 0..4 { typeo.RecorderControl.reply_count(10) }
+        for _i in 0..4 { typeo.RecorderControl.reply(.Count(10)) }
         assert Item.find(typeo.every()).count()? == 10
         assert Item.find(typeo.every()).skip(4).count()? == 6
         assert Item.find(typeo.every()).skip(4).limit(5).count()? == 5
@@ -109,9 +109,9 @@ test "a limit of 0 sends nothing" {
 
 test "all without a limit never cuts the result" {
     provide { typeo.Recorder } {
-        typeo.RecorderControl.reply_documents(Vec.filled(1000, stored()))
-        typeo.RecorderControl.reply_documents(Vec.filled(1001, stored()))
-        typeo.RecorderControl.reply_documents(Vec.filled(1001, stored()))
+        typeo.RecorderControl.reply(.Documents(Vec.filled(1000, stored())))
+        typeo.RecorderControl.reply(.Documents(Vec.filled(1001, stored())))
+        typeo.RecorderControl.reply(.Documents(Vec.filled(1001, stored())))
         assert Item.find(typeo.every()).all()?.len() == 1000
         assert (try Item.find(typeo.every()).all()) == .Err(.TooMany { limit: 1000 })
         assert Item.find(typeo.every()).limit(5000).all()?.len() == 1001
@@ -122,7 +122,7 @@ test "a bad document names its ID and its field" {
     provide { typeo.Recorder } {
         let bad = stored()
         bad.insert("stock", "five")
-        typeo.RecorderControl.reply_documents([stored(), bad])
+        typeo.RecorderControl.reply(.Documents([stored(), bad]))
         let r = try Item.find(typeo.every()).all()
         assert r is .Err(.BadDocument { id, path, .. }) && id == "000000000000000000000000" && path == "stock"
     }
@@ -130,7 +130,7 @@ test "a bad document names its ID and its field" {
 
 test "a store error keeps its message" {
     provide { typeo.Recorder } {
-        assert (try Item.find(typeo.every()).first()) is .Err(.Store { message }) && message.contains("prepared no documents")
+        assert (try Item.find(typeo.every()).first()) is .Err(.Store { message }) && message.contains("prepared no answer")
     }
 }
 

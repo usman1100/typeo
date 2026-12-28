@@ -1,6 +1,6 @@
 Workspace {
     toolchain: "0.0.25"
-    members: ["typeo", "proofs/*"]
+    members: ["typeo", "typeo_mongo", "examples/*", "proofs/*"]
     grants: [
         Grant { via: ["mongo", "tls"], caps: [.Fs] }
         Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }

@@ -1,0 +1,4 @@
+// error: argument
+namespace cases
+
+pub fn delete_without_filter() -> typeo.Delete<Item> from {} { Item.delete_many() }

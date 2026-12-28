@@ -1,0 +1,4 @@
+// error: name
+namespace cases
+
+pub fn insert_missing_field() -> typeo.Insert<Item> from {} { Item.insert(.{ grade: .New }) }

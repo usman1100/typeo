@@ -1,0 +1,11 @@
+// error: `min` needs a number
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct MinOnText {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(min: 1)
+    pub name: str,
+}

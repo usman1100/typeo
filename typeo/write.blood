@@ -1,0 +1,225 @@
+/// Typed writes. Only `run` goes to the network, and typeo never repeats a write.
+namespace typeo
+
+// Insert
+
+/// A new document of model `M`.
+pub struct Insert<M> {
+    priv draft: Result<bson.Document, bson.Error>,
+}
+
+/// Starts an insert. `Item.insert(new)` calls this.
+pub fn insert<M, N: bson.Encode>(new: N) -> Insert<M> from {} { Insert { draft: try bson.to_document(new) } }
+
+/// Checks the rules, stores the document and returns it with its ID and its defaults.
+pub fn Insert.run<M: Model + bson.Encode + bson.Decode>(q: Insert<M>) -> M from {} needs { Store } fails { Error } {
+    let draft = match q.draft {
+        .Ok(d) => d.clone(),
+        .Err(e) => fail not_valid(e),
+    }
+    let whole = if draft.contains("_id") { draft } else { with_new_id(draft) }
+    // The read adds the defaults and checks the refined types.
+    let made = try { bson.from_document<M>(whole)? } catch { e => fail not_valid(e) }
+    let document = try { bson.to_document(made)? } catch { e => fail not_valid(e) }
+    check_rules(document, Model.rules<M>())?
+    try { Store.insert(InsertCommand { collection: Model.collection<M>(), document })? } catch { e => fail from_store(e) }
+    made
+}
+
+/// MongoDB stores `_id` first, so it goes first here too.
+priv fn with_new_id(d: bson.Document) -> bson.Document from {} needs { Store } {
+    let out = bson.doc().with("_id", Store.new_id())
+    for e in d.entries() { out.push(e.key, e.value) }
+    out
+}
+
+priv fn not_valid(e: bson.Error) -> Error {
+    match e {
+        .OutOfRange { path, expected } => .Invalid { field: path.clone(), rule: expected.clone() },
+        _ => .Invalid { field: e.path(), rule: "$e" },
+    }
+}
+
+// Update
+
+/// A change to a field that always has a value.
+@derive(Copy)
+pub enum Change<V> {
+    Unchanged,
+    Set(V),
+}
+
+/// A change to an optional field.
+@derive(Copy)
+pub enum OptionalChange<V> {
+    Unchanged,
+    Set(V),
+    /// Removes the field.
+    Clear,
+}
+
+/// What one field of a patch does.
+pub struct FieldChange {
+    priv field: str,
+    priv action: Action,
+}
+
+priv enum Action {
+    Keep,
+    Set(bson.Value),
+    Remove,
+}
+
+/// The changes of a patch such as `Item.Patch`. `@derive(typeo.Model)` implements it.
+pub trait Patch {
+    fn changes(p: Self) -> Vec<FieldChange> from {};
+}
+
+/// Numbers, which `inc` can change.
+pub trait Number {}
+
+impl Number for i8 {}
+impl Number for i16 {}
+impl Number for i32 {}
+impl Number for i64 {}
+impl Number for u8 {}
+impl Number for u16 {}
+impl Number for u32 {}
+impl Number for u64 {}
+impl Number for f32 {}
+impl Number for f64 {}
+
+/// A change to documents of model `M`. `P` is its patch, such as `Item.Patch`.
+pub struct Update<M, P> {
+    priv filter: Filter<M>,
+    priv many: bool,
+    priv sets: bson.Document,
+    priv unsets: bson.Document,
+    priv incs: bson.Document,
+    priv pushes: bson.Document,
+    priv pulls: bson.Document,
+    priv adds: bson.Document,
+    /// The first problem that a step found. `run` reports it.
+    priv problem: Option<Error>,
+}
+
+/// Starts an update. `Item.update_one(filter)` and `Item.update_many(filter)` call this.
+pub fn update<M, P>(filter: Filter<M>, many: bool) -> Update<M, P> from {} {
+    Update { filter: filter.clone(), many, sets: bson.doc(), unsets: bson.doc(), incs: bson.doc(), pushes: bson.doc(), pulls: bson.doc(), adds: bson.doc(), problem: .None }
+}
+
+priv fn Update.report<M, P>(mut u: Update<M, P>, field: str, rule: str) {
+    if u.problem is .None { u.problem = .Some(.Invalid { field: field.clone(), rule: rule.clone() }) }
+}
+
+/// Reports a second change to the same field. MongoDB would refuse it.
+priv fn Update.claim<M, P>(mut u: Update<M, P>, field: str) {
+    let replaced = u.sets.contains(field) || u.unsets.contains(field) || u.incs.contains(field)
+    if replaced || u.pushes.contains(field) || u.pulls.contains(field) || u.adds.contains(field) {
+        u.report(field, "one change for each field in an update")
+    }
+}
+
+/// Changes the fields that `patch` gives. The other fields stay the same.
+pub fn Update.set<M, P: Patch>(move u: Update<M, P>, patch: P) -> Update<M, P> {
+    for c in Patch.changes(patch) {
+        match c.action {
+            .Keep => {},
+            .Set(v) => {
+                u.claim(c.field)
+                u.sets.insert(c.field, v)
+            },
+            .Remove => {
+                u.claim(c.field)
+                u.unsets.insert(c.field, "")
+            },
+        }
+    }
+    u
+}
+
+/// Adds `by` to a number. A negative `by` subtracts.
+///
+/// typeo does not know the stored number, so it cannot check a rule such as `min: 0` here. Put the
+/// limit in the filter: `f.stock.gte(2)` before `.inc(f.stock, -2)`.
+pub fn Update.inc<M, P, V: bson.Encode + Number>(move u: Update<M, P>, field: Field<M, V>, by: V) -> Update<M, P> {
+    u.claim(field.path)
+    if field.path == "_id" { u.report("_id", "the ID of a document cannot change") }
+    u.incs.insert(field.path, by)
+    u
+}
+
+/// Adds `item` to the end of an array.
+pub fn Update.push<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P> {
+    u.claim(field.path)
+    u.pushes.insert(field.path, item)
+    u
+}
+
+/// Adds `item` to an array that does not have it.
+pub fn Update.add_to_set<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P> {
+    u.claim(field.path)
+    u.adds.insert(field.path, item)
+    u
+}
+
+/// Removes each element that is equal to `item` from an array.
+pub fn Update.pull<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P> {
+    u.claim(field.path)
+    // `$eq` keeps an item that is a document a value: without it, MongoDB reads a condition.
+    u.pulls.insert(field.path, bson.doc().with(r"$eq", item))
+    u
+}
+
+/// Checks the rules and sends the update.
+pub fn Update.run<M: Model, P>(u: Update<M, P>) -> UpdateCounts needs { Store } fails { Error } {
+    if u.problem is .Some(e) { fail e.clone() }
+    check_rules(u.sets, Model.rules<M>())?
+    try { Model.check_refined<M>(.Document(u.sets.clone()))? } catch { e => fail not_valid(e) }
+    let change = bson.doc()
+    if !u.sets.is_empty() { change.insert(r"$set", u.sets) }
+    if !u.unsets.is_empty() { change.insert(r"$unset", u.unsets) }
+    if !u.incs.is_empty() { change.insert(r"$inc", u.incs) }
+    if !u.pushes.is_empty() { change.insert(r"$push", u.pushes) }
+    if !u.pulls.is_empty() { change.insert(r"$pull", u.pulls) }
+    if !u.adds.is_empty() { change.insert(r"$addToSet", u.adds) }
+    if change.is_empty() { fail .Invalid { field: "", rule: "one change or more in an update" } }
+    let c = UpdateCommand { collection: Model.collection<M>(), filter: u.filter.document(), update: change, many: u.many }
+    try { Store.update(c)? } catch { e => fail from_store(e) }
+}
+
+// Delete
+
+/// Removes documents of model `M`.
+pub struct Delete<M> {
+    priv filter: Filter<M>,
+    priv many: bool,
+}
+
+/// Starts a delete. `Item.delete_one(filter)` and `Item.delete_many(filter)` call this.
+pub fn delete<M>(filter: Filter<M>, many: bool) -> Delete<M> from {} { Delete { filter: filter.clone(), many } }
+
+/// Sends the delete and returns the number of deleted documents.
+pub fn Delete.run<M: Model>(q: Delete<M>) -> u64 needs { Store } fails { Error } {
+    let c = DeleteCommand { collection: Model.collection<M>(), filter: q.filter.document(), many: q.many }
+    try { Store.delete(c)? } catch { e => fail from_store(e) }
+}
+
+// Called by the code that `@derive(typeo.Model)` writes. Not for direct use.
+
+pub fn FieldChange.derived<V: bson.Encode>(field: str, c: Change<V>) -> FieldChange from {} {
+    let action: Action = match c {
+        .Unchanged => .Keep,
+        .Set(v) => .Set(bson.value(v)),
+    }
+    FieldChange { field: field.clone(), action }
+}
+
+pub fn FieldChange.derived_optional<V: bson.Encode>(field: str, c: OptionalChange<V>) -> FieldChange from {} {
+    let action: Action = match c {
+        .Unchanged => .Keep,
+        .Set(v) => .Set(bson.value(v)),
+        .Clear => .Remove,
+    }
+    FieldChange { field: field.clone(), action }
+}

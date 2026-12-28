@@ -1,0 +1,47 @@
+/// The live layer with a fake server: the calls and the errors.
+namespace typeo.mongo
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "items")
+priv struct Item {
+    @typeo.Model(id)
+    id: typeo.Id<Item>,
+    sku: str,
+    stock: i64 = 0,
+}
+
+test "each command goes to the driver" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let document = bson.doc().with("_id", bson.ObjectId.ZERO).with("sku", "B-10")
+        fake.reply("find", .Documents([document]))
+        fake.reply("aggregate", .Documents([bson.doc().with("n", 3i32)]))
+        fake.reply("update", .Document(bson.doc().with("n", 2i32).with("nModified", 1i32)))
+        fake.reply("delete", .Document(bson.doc().with("n", 1i32)))
+        let db = fake.client().database("shop")
+        provide { Live(db) } {
+            let f = Item.fields()
+            assert Item.find(f.sku.eq("B-10")).sort(f.sku.asc()).all()?.len() == 1
+            assert Item.find(typeo.every()).count()? == 3
+            let a = Item.insert(.{ sku: "a" }).run()?
+            let b = Item.insert(.{ sku: "b" }).run()?
+            assert a.id != b.id
+            assert Item.update_many(typeo.every()).inc(f.stock, 1).run()? == typeo.UpdateCounts { matched: 2, modified: 1 }
+            assert Item.delete_one(f.stock.eq(0)).run()? == 1
+        }
+        let sent = fake.sent()
+        assert [s.name() for s in sent] == ["find", "aggregate", "insert", "insert", "update", "delete"]
+        assert sent[0].database == "shop"
+    }
+}
+
+test "a lost connection is an unknown outcome only after the send" {
+    assert store_error(.Network { address: "a", reason: "closed", sent: true }) is .OutcomeUnknown
+    assert store_error(.Network { address: "a", reason: "refused", sent: false }) is .Failed { .. }
+}
+
+test "a duplicate key names its index" {
+    assert index_name(r#"E11000 duplicate key error collection: shop.items index: sku_1 dup key: { sku: "B-10" }"#) == "sku_1"
+    assert index_name("duplicate key") == ""
+}

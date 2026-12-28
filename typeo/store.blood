@@ -2,6 +2,10 @@
 namespace typeo
 
 pub enum StoreError {
+    /// A unique index refused the write.
+    Duplicate { index: str },
+    /// The write possibly happened.
+    OutcomeUnknown,
     Failed { message: str },
 }
 
@@ -21,8 +25,42 @@ pub struct CountCommand {
     pub filter: bson.Document,
 }
 
+@derive(Eq, Show)
+pub struct InsertCommand {
+    pub collection: str,
+    pub document: bson.Document,
+}
+
+@derive(Eq, Show)
+pub struct UpdateCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub update: bson.Document,
+    pub many: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub struct UpdateCounts {
+    /// Documents that the filter selected.
+    pub matched: u64,
+    /// Documents that changed. This is less than `matched` if some already had the new values.
+    pub modified: u64,
+}
+
+@derive(Eq, Show)
+pub struct DeleteCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub many: bool,
+}
+
 /// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
 pub service Store {
+    /// Makes an ID. This does not use the network.
+    fn new_id() -> bson.ObjectId
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
     fn count(c: CountCommand) -> u64 fails { StoreError }
+    fn insert(c: InsertCommand) fails { StoreError }
+    fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
+    fn delete(c: DeleteCommand) -> u64 fails { StoreError }
 }

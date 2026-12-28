@@ -7,3 +7,10 @@ pub fn correct(id: typeo.Id<Item>) -> Vec<Item> from {} needs { typeo.Store } fa
     let low = f.stock.lt(5).and(f.note.eq("old")).or(f.id.eq(id)).or(f.grade.eq(.New))
     Item.find(low).sort(f.name.asc()).limit(20).all()?
 }
+
+pub fn correct_writes(id: typeo.Id<Item>) -> u64 needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    let made = Item.insert(.{ name: "Bolt", grade: .New }).run()?
+    let changed = Item.update_one(f.id.eq(id)).set(.{ name: .Set("Nut"), note: .Clear }).inc(f.stock, 1).run()?
+    changed.matched + Item.delete_many(f.id.eq(made.id)).run()?
+}

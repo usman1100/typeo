@@ -7,6 +7,14 @@ pub struct ModelAttrs {
     pub collection: str = "",
     /// On one field: store it as `_id`.
     pub id: bool = false,
+    /// On a number: the smallest value that a write accepts.
+    pub min: i64 = 0,
+    /// On a number: the largest value that a write accepts.
+    pub max: i64 = 0,
+    /// On text: the fewest characters that a write accepts.
+    pub min_len: i64 = 0,
+    /// On text: the most characters that a write accepts.
+    pub max_len: i64 = 0,
 }
 
 /// A struct that is stored as a document in a collection.
@@ -18,32 +26,59 @@ pub struct ModelAttrs {
 ///     @typeo.Model(id)
 ///     id: typeo.Id<Item>,
 ///     name: str,
+///     @typeo.Model(min: 0)
 ///     stock: i64 = 0,
 ///     note: Option<str>,
 /// }
 /// ```
 ///
-/// The derive makes `Item.Fields`, `Item.fields()`, `Item.find(filter)` and the BSON mapping. A read
-/// ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
+/// The derive makes the BSON mapping and these items:
+///
+/// - `Item.fields()`: a typed field for each field of the struct, for filters and sorts.
+/// - `Item.New`: the values for `Item.insert(new)`. A field with a default can be left out, and so
+///   can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
+/// - `Item.Patch`: the changes for `.set(patch)`, without the ID.
+/// - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.delete_one` and `Item.delete_many`:
+///   each needs a filter. Use `typeo.every()` to select all documents.
+///
+/// A read ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
+/// A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value gives
+/// [[Error.Invalid]] and does not stop the program.
 @deriver(
     typeo.derive_model,
     attrs: typeo.ModelAttrs,
     outputs: [
         "default",
         "struct {T}.Fields",
+        "struct {T}.New",
+        "struct {T}.Patch",
         "fn {T}.fields",
         "fn {T}.find",
+        "fn {T}.insert",
+        "fn {T}.update_one",
+        "fn {T}.update_many",
+        "fn {T}.delete_one",
+        "fn {T}.delete_many",
         "impl bson.Encode for {T}",
         "impl bson.Decode for {T}",
+        "impl bson.Encode for {T}.New",
+        "impl typeo.Patch for {T}.Patch",
     ],
     uses: [
         bson.Encode, bson.Decode, bson.Document, std.Option,
         typeo.Field, typeo.Filter, typeo.Find, typeo.find,
+        typeo.Insert, typeo.insert, typeo.Update, typeo.update, typeo.Delete, typeo.delete,
+        typeo.Change, typeo.OptionalChange, typeo.Patch, typeo.Rule.derived,
+        typeo.FieldChange.derived, typeo.FieldChange.derived_optional,
         typeo.Field.derived, typeo.internal.open, typeo.internal.put, typeo.internal.put_option,
         typeo.internal.close, typeo.internal.check, typeo.internal.has, typeo.internal.take,
-        typeo.internal.take_or_keep, typeo.internal.broken,
+        typeo.internal.take_or_keep, typeo.internal.broken, typeo.internal.seen,
     ],
 )
 pub trait Model {
     fn collection() -> str from {};
+    /// The rules of all fields.
+    fn rules() -> Vec<Rule> from {};
+    /// Checks the refined types of the fields that the document `v` has.
+    fn check_refined(v: bson.Value) fails { bson.Error };
 }

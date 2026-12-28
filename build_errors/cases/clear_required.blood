@@ -1,0 +1,4 @@
+// error: Clear
+namespace cases
+
+pub fn clear_required() -> typeo.Update<Item, Item.Patch> from {} { Item.update_one(typeo.every()).set(.{ name: .Clear }) }

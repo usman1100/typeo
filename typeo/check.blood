@@ -1,0 +1,76 @@
+/// Rules that typeo checks before a write.
+namespace typeo
+
+/// One rule of a field, from an attribute such as `@typeo.Model(min: 0)`.
+@derive(Eq, Show)
+pub struct Rule {
+    /// The field's name in MongoDB.
+    pub field: str,
+    pub limit: Limit,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Limit {
+    /// The smallest number.
+    Min(i64),
+    /// The largest number.
+    Max(i64),
+    /// The fewest characters.
+    MinLen(i64),
+    /// The most characters.
+    MaxLen(i64),
+}
+
+priv fn Limit.text(l: Limit) -> str {
+    match l {
+        .Min(n) => "min $n",
+        .Max(n) => "max $n",
+        .MinLen(n) => "min_len $n",
+        .MaxLen(n) => "max_len $n",
+    }
+}
+
+/// Characters, as MongoDB counts them: Unicode code points, not bytes.
+priv fn characters(text: str) -> i64 {
+    let n: i64 = 0
+    for _c in text.chars() { n += 1 }
+    n
+}
+
+priv fn Limit.allows(l: Limit, v: bson.Value) -> bool {
+    match l {
+        .Min(n) => match v {
+            .Double(x) => x >= n.to_f64(),
+            // Only a `u64` above the range of `i64` is stored as a decimal.
+            .Decimal128(_) => true,
+            _ => if v.as_i64() is .Some(x) { x >= n } else { false },
+        },
+        .Max(n) => match v {
+            .Double(x) => x <= n.to_f64(),
+            .Decimal128(_) => false,
+            _ => if v.as_i64() is .Some(x) { x <= n } else { false },
+        },
+        .MinLen(n) => if v.as_str_view() is .Some(text) { characters(text) >= n } else { false },
+        .MaxLen(n) => if v.as_str_view() is .Some(text) { characters(text) <= n } else { false },
+    }
+}
+
+/// Checks the fields that `d` has. An optional field with no value has no rule to break.
+priv fn check_rules(d: bson.Document, rules: Vec<Rule>) fails { Error } {
+    for r in rules {
+        if d.get_view(r.field) is .Some(v) && !r.limit.allows(v) {
+            fail .Invalid { field: r.field.clone(), rule: r.limit.text() }
+        }
+    }
+}
+
+/// Called by the code that `@derive(typeo.Model)` writes. Not for direct use.
+pub fn Rule.derived(field: str, kind: str, n: i64) -> Rule {
+    let limit: Limit = match kind {
+        "min" => .Min(n),
+        "max" => .Max(n),
+        "min_len" => .MinLen(n),
+        _ => .MaxLen(n),
+    }
+    Rule { field: field.clone(), limit }
+}

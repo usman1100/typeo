@@ -3,16 +3,25 @@ namespace typeo
 
 @derive(Eq, Show)
 pub enum Error {
+    /// A value breaks a rule, or an update cannot work. typeo sent nothing.
+    Invalid { field: str, rule: str },
     /// A stored document does not fit the struct. Repair the document.
     BadDocument { id: str, path: str, problem: str },
     /// `.all()` has no limit, and more than `limit` documents match. Add `.limit(n)`.
     TooMany { limit: u64 },
-    /// The driver reported an error.
+    /// A unique index refused the write. `index` is its name, such as `sku_1`.
+    Duplicate { index: str },
+    /// The connection stopped after the send, so the write possibly happened. Read the document
+    /// before you try again: a second `.inc()` could change it two times.
+    OutcomeUnknown,
+    /// The driver reported a different error.
     Store { message: str },
 }
 
 priv fn from_store(e: StoreError) -> Error {
     match e {
+        .Duplicate { index } => .Duplicate { index: index.clone() },
+        .OutcomeUnknown => .OutcomeUnknown,
         .Failed { message } => .Store { message: message.clone() },
     }
 }

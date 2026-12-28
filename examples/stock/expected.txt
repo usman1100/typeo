@@ -1,0 +1,6 @@
+Sold 2 bolts
+Sold 2 bolts
+Not enough bolts for 2
+Low stock:
+  Bolt M6: 1
+Refused: stock must keep min 0
