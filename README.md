@@ -1,24 +1,97 @@
-# typeo
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="typeo" width="200">
+  </picture>
+</h1>
 
-A MongoDB ODM for [Blood](https://github.com/anomalyco/blood). A misspelled field, an incorrect type,
-or an operator that does not fit the field stops the build, not the request.
+[![ci](https://github.com/usman1100/typeo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/usman1100/typeo/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/usman1100/typeo)](https://github.com/usman1100/typeo/releases)
+[![license](https://img.shields.io/github/license/usman1100/typeo)](LICENSE)
 
+**A MongoDB library for [Blood](https://github.com/anomalyco/blood) that finds your mistakes when you build, not when a user clicks.**
+
+```blood
+Item.find(f.stok.lt(5))
+```
+
+```text error
+no `stok` field on shop.Item.Fields:
+did you mean `stock`?
+```
+
+The same is true for a wrong type, an ID of a different model, and an update without a filter.
+[More than 70 small programs](build_errors/cases) check these errors.
+
+> [!WARNING]
 > **Use typeo with test data only.** Blood and the driver are before version 1.0, and Blood's TLS has
 > no security audit. MongoDB Atlas needs TLS.
 
-typeo needs Blood 0.0.25. It is tested with MongoDB 7 and 8.
+## A quick look
+
+A model is a struct:
+
+```blood part
+@derive(typeo.Model)
+@typeo.Model(collection: "items")
+pub struct Item {
+    @typeo.Model(id)
+    pub id: typeo.Id<Item>,
+    @typeo.Model(unique, min_len: 1)
+    pub sku: str,
+    pub name: str,
+    @typeo.Model(min: 0)
+    pub stock: i64 = 0,
+    pub note: Option<str>,
+}
+```
+
+**Read** with fields that know their type:
+
+```blood
+let f = Item.fields()
+let low = Item.find(f.stock.lt(5))
+    .sort(f.name.asc())
+    .limit(20)
+    .all()?
+```
+
+**Write** safely when two users act at the same time:
+
+```blood
+let enough = f.id.eq(id).and(f.stock.gte(2))
+let sale = Item.update_one(enough)
+    .inc(f.stock, -2)
+    .run()?
+```
+
+**Load references** in one command:
+
+```blood
+let sales = Sale.find(typeo.every())
+    .limit(50)
+    .all()?
+let items = typeo.load([ s.item for s in sales ])?
+```
+
+**Change many documents together**, with automatic retries:
+
+```blood
+typeo.mongo.transaction(client, "shop") { db =>
+    try move_stock(db, from, to, 2)
+}?
+```
+
+Also: [totals](docs/totals.md), [text search](docs/read.md#search-for-words), [indexes](docs/indexes.md),
+[upserts](docs/write.md#insert-or-update), [reads of any size](docs/read.md#many-documents) and
+[tests without a server](docs/tests.md).
 
 ## Start
 
-Make a folder with this layout.
+You need Blood 0.0.25 and Docker. Make an empty folder and add three files. Open each part below to copy them.
 
-```text
-my_app/
-  workspace.blood
-  shop/
-    package.blood
-    main.blood
-```
+<details>
+<summary><b>1. The two setup files</b></summary>
 
 `workspace.blood`. The grants let the driver read certificates and use the network.
 
@@ -56,7 +129,10 @@ Package {
 }
 ```
 
-`shop/main.blood`
+</details>
+
+<details>
+<summary><b>2. The program</b>, <code>shop/main.blood</code></summary>
 
 ```blood file=shop/main.blood
 namespace shop
@@ -107,15 +183,16 @@ pub fn main() fails { mongo.Error, typeo.Error, std.sys.IoError } {
 }
 ```
 
-Start a server and run the program:
+</details>
+
+**3. Run it:**
 
 ```sh
-docker run -d --name typeo-mongo -p 127.0.0.1:27017:27017 mongo:7
+docker run -d --name typeo-mongo \
+  -p 127.0.0.1:27017:27017 mongo:7
 blood pkg lock
 blood run shop.main
 ```
-
-It prints:
 
 ```text file=output
 Sold 3
@@ -125,58 +202,25 @@ Bolt: 2
 
 Now write `f.stok` in place of `f.stock`, and run `blood check`. The build stops.
 
-## What you get
+## Know before you use it
 
-```blood
-// Filters know the type of each field, also in nested structs and arrays.
-let in_lahore = c.address.at(a.city).eq("Lahore")
-let large_order = c.lines.any(l.sku.eq("B-10").and(l.pieces.gt(5)))
-let customers = Customer.find(in_lahore.and(large_order)).sort(c.name.asc()).limit(20).all()?
-
-// Updates name only what changes.
-Item.update_one(f.sku.eq("B-10")).set(.{ name: .Set("Bolt M6"), note: .Clear }).inc(f.stock, 5).run()?
-
-// Insert the item if it is not there, or change the one that is.
-Item.upsert_one(f.sku.eq("N-10"), .{ sku: "N-10", name: "Nut" }).inc(f.stock, 5).run()?
-
-// Read any number of documents, without all of them in memory.
-let pieces: i64 = 0
-Item.find(f.stock.gt(0)).each { item => pieces += item.stock }?
-
-// Get the items of many sales in one command.
-let sales = Sale.find(typeo.every()).limit(50).all()?
-let items = typeo.load([ s.item for s in sales ])?
-
-// Totals for each group, with a checked type for each field of the result.
-let t = GradeStock.fields()
-let totals = Item.find(f.stock.gt(0)).group([t.grade.key(f.grade), t.pieces.sum(f.stock), t.items.count()]).all()?
-
-// Search for words, with the best ones first.
-let found = Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
-
-// Indexes come from the model.
-let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stock.desc()])])?
-```
-
-- **Visible network calls.** Only a function with `needs { typeo.Store }` can use the database.
-- **Checks before a write.** A value that breaks a rule, such as `min: 0`, is not sent.
-- **Clear reports about old documents.** `.all_checked()` lists each document that does not fit the struct.
-- **Reads of some fields.** A `typeo.Part` is checked against its model.
-- **Times.** typeo stores the time of the insert and of the last update, and MongoDB can delete old documents.
-- **Tests without a server.** `typeo.Recorder` records each command.
-- **The driver stays in reach.** Use raw BSON, or mongo.blood directly, for all other cases.
+- **Speed:** one document needs the same time as with the plain driver. A read of 1,000 needs 12% more, and an
+  insert of 1,000 needs 78% more. See [Speed](docs/speed.md).
+- **Servers:** typeo is tested with MongoDB 7 and 8. Atlas and sharded clusters are not tested. See [Limits](docs/limits.md).
+- **Stability:** a new version does not break your program before 2.0. See [the exact promise](docs/upgrade.md#the-promise).
 
 ## Documentation
 
-- [Tutorial](docs/tutorial.md): build and test a small program.
-- Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [totals](docs/totals.md), [references](docs/references.md), [indexes](docs/indexes.md),
-  [change a model](docs/change-a-model.md), [transactions](docs/transactions.md), [errors](docs/errors.md),
-  [tests](docs/tests.md), [raw BSON](docs/raw.md).
-- [Reference](docs/reference.md), [how it works](docs/how-it-works.md), [speed](docs/speed.md), [security](docs/security.md), [upgrade](docs/upgrade.md) and [limits](docs/limits.md).
-- Examples: [a stock program](examples/stock) and [an order service over HTTP](examples/orders).
+**Learn:** [Tutorial](docs/tutorial.md) · [Stock example](examples/stock) · [HTTP example](examples/orders) ·
+[Coming from Mongoose](docs/mongoose.md)
 
-## Work on typeo
+**Do:** [Models](docs/models.md) · [Read](docs/read.md) · [Write](docs/write.md) · [Totals](docs/totals.md) ·
+[References](docs/references.md) · [Indexes](docs/indexes.md) · [Transactions](docs/transactions.md) ·
+[Tests](docs/tests.md) · [Raw BSON](docs/raw.md)
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+**Fix:** [Errors](docs/errors.md) · [Change a model](docs/change-a-model.md) · [Upgrade](docs/upgrade.md)
 
-typeo has the [MIT license](LICENSE).
+**Look up:** [Reference](docs/reference.md) · [Limits](docs/limits.md) · [Security](docs/security.md) ·
+[Speed](docs/speed.md) · [How it works](docs/how-it-works.md)
+
+[Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [MIT license](LICENSE)
