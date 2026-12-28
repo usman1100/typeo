@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Checks README.md and docs/: each code block, each link and each printed output.
+
+- A page with `file=` blocks is a project. The script builds it in an empty folder, runs its tests
+  and its program, and compares the output. This needs a server: set `MONGO_URL`. Without it, the
+  script only compiles the project.
+- All other `blood` blocks go into one package. Declarations stay as they are. Statements go into a
+  function that has the names of the guides, such as `f`. The tests of the blocks run too.
+- A block with `error="text"` must stop the build with this text.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+BLOCK = re.compile(r"^```(\w*) ?([^\n]*)\n(.*?)^```$", re.S | re.M)
+DECLARATION = re.compile(r"(///|@|pub |priv |fn |struct |enum |type |test )")
+WRAPPER = """
+fn {name}(client: mongo.Client) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }} fails {{ mongo.Error, bson.Error, typeo.Error, typeo.StoreError, std.sys.IoError }} {{
+    let (f, c, a, l) = (Item.fields(), Customer.fields(), Address.fields(), Line.fields())
+{body}
+    return
+}}
+"""
+failures = []
+
+
+def fail(text):
+    failures.append(text)
+    print(f"FAILED {text}")
+
+
+def blood(work, *args):
+    return subprocess.run(["blood", *args], cwd=work, capture_output=True, text=True)
+
+
+def copy_packages(work):
+    for name in ("typeo", "typeo_mongo"):
+        shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns("*_tests.blood"))
+
+
+def project(page, files):
+    """Follows a page that shows a full program."""
+    url = os.environ.get("MONGO_URL")
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        copy_packages(work)
+        expected = files.pop("output")
+        for name, text in files.items():
+            (work / name).parent.mkdir(exist_ok=True)
+            (work / name).write_text(text)
+        steps = [("pkg", "lock"), ("check",)]
+        if any(name.endswith("_tests.blood") for name in files):
+            steps.append(("test", "shop"))
+        for step in steps:
+            run = blood(work, *step)
+            if run.returncode != 0:
+                return fail(f"{page.name}: blood {' '.join(step)}\n{run.stdout}{run.stderr}")
+        if url:
+            run = blood(work, "run", "shop.main")
+            if run.returncode != 0 or run.stdout != expected:
+                return fail(f"{page.name}: the program gave a different output\n{run.stdout}{run.stderr}")
+        print(f"ok: the project of {page.name} {'gives the output of the page' if url else 'compiles'}")
+
+
+def snippets(blocks):
+    """Compiles all other blocks in one package."""
+    tutorial = dict((i.removeprefix("file="), text) for p, _, i, text in blocks if p.name == "tutorial.md" and i.startswith("file="))
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        copy_packages(work)
+        (work / "shop").mkdir()
+        (work / "workspace.blood").write_text(tutorial["workspace.blood"])
+        package = tutorial["shop/package.blood"].replace('    entry: "shop.main"\n', "")
+        (work / "shop/package.blood").write_text(package)
+        (work / "shop/sell.blood").write_text(tutorial["shop/stock.blood"])
+        wrong, count = {}, 0
+        for page, line, info, text in blocks:
+            if info.startswith("file=") or page.name == "reference.md":
+                continue
+            name = f"{page.stem.lower().replace('-', '_')}_{line}"
+            body = text if DECLARATION.match(text) else WRAPPER.format(name=name, body="".join(f"    {x}\n" if x else "\n" for x in text.rstrip().split("\n")))
+            suffix = "_tests" if text.startswith(("test ", "@tag")) else ""
+            (work / f"shop/{name}{suffix}.blood").write_text(f"namespace shop\n\n{body}")
+            count += 1
+            if info.startswith("error="):
+                wrong[f"{name}.blood"] = (info[7:-1], f"{page.name}:{line}")
+        run = blood(work, "pkg", "lock")
+        if run.returncode != 0:
+            return fail(f"the snippets do not lock\n{run.stdout}{run.stderr}")
+        run = blood(work, "--json", "--all-errors", "check")
+        report = json.loads(run.stdout)
+        if "diagnostics" not in report and run.returncode != 0:
+            return fail(f"the snippets were not checked\n{run.stdout}")
+        seen = set()
+        for d in report.get("diagnostics", []):
+            file = next((x for x in re.findall(r"shop/(\w+\.blood):", d)), "")
+            if file in wrong and wrong[file][0] in d:
+                seen.add(file)
+            else:
+                fail(f"{file or 'snippets'}: {d}")
+        for file, (text, place) in wrong.items():
+            if file not in seen:
+                fail(f"{place}: this block must stop the build with `{text}`")
+            (work / "shop" / file).unlink()
+        run = blood(work, "test", "shop", *([] if os.environ.get("MONGO_URL") else ["--skip-tag", "live"]))
+        if run.returncode != 0:
+            return fail(f"the tests of the snippets\n{run.stdout}{run.stderr}")
+        print(f"ok: {count} blocks compile, or stop the build as the page says; {run.stdout.strip().splitlines()[-1]}")
+
+
+def slug(heading):
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def links():
+    anchors = {}
+    for page in PAGES:
+        text = BLOCK.sub("", page.read_text())
+        anchors[page] = {slug(h) for h in re.findall(r"^#+ (.*)$", text, re.M)} | set(re.findall(r'<a id="([^"]+)"', text))
+    count = 0
+    for page in PAGES:
+        for target in re.findall(r"\]\(([^)\s]+)\)", BLOCK.sub("", page.read_text())):
+            if target.startswith("http"):
+                continue
+            count += 1
+            path, _, part = target.partition("#")
+            to = (page.parent / path).resolve() if path else page
+            if not to.exists():
+                fail(f"{page.name}: no file {target}")
+            elif part and part not in anchors.get(to, set()):
+                fail(f"{page.name}: no heading {target}")
+    print(f"ok: {count} links" if not failures else "checked the links")
+
+
+blocks = []
+for page in PAGES:
+    text = page.read_text()
+    for m in BLOCK.finditer(text):
+        if m.group(1) == "blood" or m.group(2) == "file=output":
+            blocks.append((page, text[: m.start()].count("\n") + 1, m.group(2), m.group(3)))
+links()
+with ThreadPoolExecutor() as pool:
+    parts = [pool.submit(snippets, blocks)]
+    for page in PAGES:
+        files = {i.removeprefix("file="): text for p, _, i, text in blocks if p == page and i.startswith("file=")}
+        if files:
+            parts.append(pool.submit(project, page, files))
+    for part in parts:
+        part.result()
+sys.exit(1 if failures else 0)

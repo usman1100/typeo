@@ -38,17 +38,22 @@ priv fn compare<M, V: bson.Encode>(f: Field<M, V>, operator: str, value: V) -> F
     Filter { query: bson.doc().with(f.path, bson.doc().with(operator, value)) }
 }
 
+/// The value is equal.
 pub fn Field.eq<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$eq", value) }
 
 /// The value is different. This also selects documents that do not have the field.
 pub fn Field.ne<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$ne", value) }
 
+/// The value is smaller.
 pub fn Field.lt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$lt", value) }
 
+/// The value is smaller or equal.
 pub fn Field.lte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$lte", value) }
 
+/// The value is larger.
 pub fn Field.gt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$gt", value) }
 
+/// The value is larger or equal.
 pub fn Field.gte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {} { compare(f, r"$gte", value) }
 
 /// The value is one of `values`. An empty list selects nothing.

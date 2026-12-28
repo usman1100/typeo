@@ -6,10 +6,11 @@ namespace typeo.mongo
 /// ```blood
 /// let client = mongo.Client.connect(url)?
 /// defer client.close()
-/// provide { typeo.mongo.Live(client.database("shop")) } { .. }
+/// let db = client.database("shop")
+/// provide { typeo.mongo.Live(db) } { .. }
 /// ```
 ///
-/// For a transaction, use the database of a session: `typeo.mongo.Live(session.database("shop"))`.
+/// For a transaction, use the database of a session: `let db = session.database("shop")`.
 /// The layer fails if the system has no random bytes for new IDs.
 pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.StoreError } {
     let ids: std.sync.Mutex<bson.ObjectIdGenerator> = new_ids()?

@@ -1,0 +1,1208 @@
+# Reference
+
+<!-- Written by scripts/reference.py from the comments in the code. Do not change it here. -->
+
+Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](README.md) show how to use them.
+
+- **Models:** [`ModelAttrs`](#modelattrs), [`Model`](#model), [`Nested`](#nested)
+- **IDs:** [`Id`](#id), [`Id.from_raw`](#id-from-raw), [`Id.parse`](#id-parse), [`Id.to_hex`](#id-to-hex)
+- **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
+- **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`raw_filter`](#raw-filter-fn)
+- **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.first`](#find-first), [`Find.count`](#find-count)
+- **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run)
+- **Rules:** [`Rule`](#rule), [`Limit`](#limit)
+- **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
+- **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
+- **Errors:** [`Error`](#error)
+- **The live layer:** [`Live`](#live)
+- **The recorder:** [`Command`](#command), [`Reply`](#reply), [`RecorderControl`](#recordercontrol), [`Recorder`](#recorder)
+- **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`UpdateCommand`](#updatecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
+
+## Models
+
+<a id="modelattrs"></a>
+
+### `ModelAttrs`
+
+```blood reference
+pub struct ModelAttrs {
+    /// On the struct: the name of the collection.
+    pub collection: str = "",
+    /// On one field: store it as `_id`.
+    pub id: bool = false,
+    /// On a field: an index that refuses a second document with the same value.
+    pub unique: bool = false,
+    /// On a field: an index that makes a search faster.
+    pub index: bool = false,
+    /// On a number: the smallest value that a write accepts.
+    pub min: i64 = 0,
+    /// On a number: the largest value that a write accepts.
+    pub max: i64 = 0,
+    /// On text: the fewest characters that a write accepts.
+    pub min_len: i64 = 0,
+    /// On text: the most characters that a write accepts.
+    pub max_len: i64 = 0,
+}
+```
+
+What `@typeo.Model(..)` may set.
+
+<a id="model"></a>
+
+### `Model`
+
+```blood reference
+pub trait Model {
+    fn collection() -> str from {};
+    /// The rules of all fields.
+    fn rules() -> Vec<Rule> from {};
+    /// Checks the refined types of the fields that the document `v` has.
+    fn check_refined(v: bson.Value) fails { bson.Error };
+}
+```
+
+A struct that is stored as a document in a collection.
+
+```blood
+@derive(typeo.Model)
+@typeo.Model(collection: "items")
+struct Item {
+    @typeo.Model(id)
+    id: typeo.Id<Item>,
+    name: str,
+    @typeo.Model(min: 0)
+    stock: i64 = 0,
+    note: Option<str>,
+}
+```
+
+The derive makes the BSON mapping and these items:
+
+- `Item.fields()`: a typed field for each field of the struct, for filters and sorts.
+- `Item.New`: the values for `Item.insert(new)`. A field with a default can be left out, and so
+  can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
+- `Item.Patch`: the changes for `.set(patch)`, without the ID.
+- `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
+- `Item.find`, `Item.update_one`, `Item.update_many`, `Item.delete_one` and `Item.delete_many`:
+  each needs a filter. Use `typeo.every()` to select all documents.
+
+A read ignores unknown fields. A missing field gets its default, or `.None` if it is optional.
+A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value gives
+[`Error.Invalid`](#error) and does not stop the program.
+
+<a id="nested"></a>
+
+### `Nested`
+
+```blood reference
+pub trait Nested {}
+```
+
+A struct that is stored in a field of a model, or in an array of a model.
+
+```blood
+@derive(typeo.Nested)
+struct Address { city: str, zip: Option<str> }
+
+let (f, a) = (Customer.fields(), Address.fields())
+Customer.find(f.address.at(a.city).eq("Lahore"))
+```
+
+The derive makes `Address.fields()` and the BSON mapping, with the same rules as [`Model`](#model) for
+defaults and optional fields. It has no attributes: to check a value, use a refined type.
+
+## IDs
+
+<a id="id"></a>
+
+### `Id`
+
+```blood reference
+pub struct Id<M> {
+    pub raw: bson.ObjectId,
+}
+```
+
+The `_id` of a document of model `M`. An `Id<Order>` in a filter for `Item` stops the build.
+
+<a id="id-from-raw"></a>
+
+### `Id.from_raw`
+
+```blood reference
+pub fn Id.from_raw<M>(raw: bson.ObjectId) -> Id<M>
+```
+
+Makes a typed ID from an `ObjectId`. Nothing checks that a document has this ID.
+
+<a id="id-parse"></a>
+
+### `Id.parse`
+
+```blood reference
+pub fn Id.parse<M>(text: str) -> Id<M> fails
+```
+
+Reads 24 hex digits, such as an ID from a URL.
+
+<a id="id-to-hex"></a>
+
+### `Id.to_hex`
+
+```blood reference
+pub fn Id.to_hex<M>(id: Id<M>) -> str
+```
+
+The ID as 24 hex digits, such as for a URL.
+
+## Fields
+
+<a id="field"></a>
+
+### `Field`
+
+```blood reference
+pub struct Field<M, V> {
+    // private fields
+}
+```
+
+The field of model `M` that holds a `V`. An optional field has its inner type as `V`.
+
+`@derive(typeo.Model)` makes one for each field of the struct: `let f = Item.fields()`.
+
+<a id="ordered"></a>
+
+### `Ordered`
+
+```blood reference
+pub trait Ordered {}
+```
+
+Values that `lt`, `lte`, `gt` and `gte` can compare. MongoDB compares them as Blood does.
+
+An enum is not here: its name is stored, so MongoDB would compare the letters.
+
+<a id="field-path"></a>
+
+### `Field.path`
+
+```blood reference
+pub fn Field.path<M, V>(f: Field<M, V>) -> str
+```
+
+The field's name in MongoDB, such as `_id`.
+
+<a id="field-eq"></a>
+
+### `Field.eq`
+
+```blood reference
+pub fn Field.eq<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is equal.
+
+<a id="field-ne"></a>
+
+### `Field.ne`
+
+```blood reference
+pub fn Field.ne<M, V: bson.Encode>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is different. This also selects documents that do not have the field.
+
+<a id="field-lt"></a>
+
+### `Field.lt`
+
+```blood reference
+pub fn Field.lt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is smaller.
+
+<a id="field-lte"></a>
+
+### `Field.lte`
+
+```blood reference
+pub fn Field.lte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is smaller or equal.
+
+<a id="field-gt"></a>
+
+### `Field.gt`
+
+```blood reference
+pub fn Field.gt<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is larger.
+
+<a id="field-gte"></a>
+
+### `Field.gte`
+
+```blood reference
+pub fn Field.gte<M, V: bson.Encode + Ordered>(f: Field<M, V>, value: V) -> Filter<M> from {}
+```
+
+The value is larger or equal.
+
+<a id="field-one-of"></a>
+
+### `Field.one_of`
+
+```blood reference
+pub fn Field.one_of<M, V: bson.Encode>(f: Field<M, V>, values: Vec<V>) -> Filter<M> from {}
+```
+
+The value is one of `values`. An empty list selects nothing.
+
+<a id="field-is-missing"></a>
+
+### `Field.is_missing`
+
+```blood reference
+pub fn Field.is_missing<M, V>(f: Field<M, V>) -> Filter<M> from {}
+```
+
+The document does not have the field. Use it to find old documents.
+
+<a id="field-at"></a>
+
+### `Field.at`
+
+```blood reference
+pub fn Field.at<M, N, V>(f: Field<M, N>, inner: Field<N, V>) -> Field<M, V> from {}
+```
+
+A field of a nested document: `f.address.at(a.city)`, where `a` is `Address.fields()`.
+
+If a document does not have the nested document, an update such as `.inc()` on this field makes
+one with only this field. Put `f.address.is_missing().not()` in the filter of that update.
+
+<a id="field-has"></a>
+
+### `Field.has`
+
+```blood reference
+pub fn Field.has<M, E: bson.Encode>(f: Field<M, Vec<E>>, value: E) -> Filter<M> from {}
+```
+
+The array has an element that is equal to `value`.
+
+<a id="field-any"></a>
+
+### `Field.any`
+
+```blood reference
+pub fn Field.any<M, E>(f: Field<M, Vec<E>>, filter: Filter<E>) -> Filter<M> from {}
+```
+
+One element of the array matches all of `filter`. Two separate conditions could match two
+different elements.
+
+<a id="order"></a>
+
+### `Order`
+
+```blood reference
+pub struct Order<M> {
+    // private fields
+}
+```
+
+One part of a sort or of an index.
+
+<a id="field-asc"></a>
+
+### `Field.asc`
+
+```blood reference
+pub fn Field.asc<M, V>(f: Field<M, V>) -> Order<M> from {}
+```
+
+Smallest value first.
+
+<a id="field-desc"></a>
+
+### `Field.desc`
+
+```blood reference
+pub fn Field.desc<M, V>(f: Field<M, V>) -> Order<M> from {}
+```
+
+Largest value first.
+
+## Filters
+
+<a id="filter"></a>
+
+### `Filter`
+
+```blood reference
+pub struct Filter<M> {
+    // private fields
+}
+```
+
+Selects documents of model `M`. Make one with an operator of [`Field`](#field).
+
+<a id="filter-document"></a>
+
+### `Filter.document`
+
+```blood reference
+pub fn Filter.document<M>(f: Filter<M>) -> bson.Document from {}
+```
+
+The filter as MongoDB gets it.
+
+<a id="filter-and"></a>
+
+### `Filter.and`
+
+```blood reference
+pub fn Filter.and<M>(a: Filter<M>, b: Filter<M>) -> Filter<M> from {}
+```
+
+Both conditions apply. This always writes `$and`, because a BSON document that has the same key
+two times can lose one condition.
+
+<a id="filter-or"></a>
+
+### `Filter.or`
+
+```blood reference
+pub fn Filter.or<M>(a: Filter<M>, b: Filter<M>) -> Filter<M> from {}
+```
+
+One or both conditions apply.
+
+<a id="filter-not"></a>
+
+### `Filter.not`
+
+```blood reference
+pub fn Filter.not<M>(f: Filter<M>) -> Filter<M> from {}
+```
+
+The condition does not apply. This also selects documents that do not have the field.
+
+<a id="every-fn"></a>
+
+### `every`
+
+```blood reference
+pub fn every<M>() -> Filter<M>
+```
+
+Selects all documents of a model.
+
+<a id="raw-filter-fn"></a>
+
+### `raw_filter`
+
+```blood reference
+pub fn raw_filter<M>(query: bson.Document) -> Filter<M> from {}
+```
+
+A filter that typeo cannot express. typeo does not check its fields or types, so never build it
+from a document that a user sent.
+
+## Reads
+
+<a id="max-without-limit"></a>
+
+### `MAX_WITHOUT_LIMIT`
+
+```blood reference
+pub const MAX_WITHOUT_LIMIT: u64 = 1000
+```
+
+The most documents that [`Find.all`](#find-all) returns without a limit.
+
+<a id="find"></a>
+
+### `Find`
+
+```blood reference
+pub struct Find<M> {
+    // private fields
+}
+```
+
+A read of model `M`. Only `all`, `all_checked`, `first` and `count` go to the network.
+
+<a id="find-fn"></a>
+
+### `find`
+
+```blood reference
+pub fn find<M>(filter: Filter<M>) -> Find<M> from {}
+```
+
+Starts a read. `Item.find(filter)` calls this.
+
+<a id="find-sort"></a>
+
+### `Find.sort`
+
+```blood reference
+pub fn Find.sort<M>(move q: Find<M>, order: Order<M>) -> Find<M>
+```
+
+Adds a sort. The next call applies to documents that are equal in this one. A second sort on the
+same field replaces the first.
+
+<a id="find-skip"></a>
+
+### `Find.skip`
+
+```blood reference
+pub fn Find.skip<M>(move q: Find<M>, n: u64) -> Find<M>
+```
+
+Leaves out the first `n` documents. Use it with a sort.
+
+<a id="find-limit"></a>
+
+### `Find.limit`
+
+```blood reference
+pub fn Find.limit<M>(move q: Find<M>, n: u64) -> Find<M>
+```
+
+Returns `n` documents or less. 0 returns no documents and sends nothing.
+
+<a id="find-all"></a>
+
+### `Find.all`
+
+```blood reference
+pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs
+```
+
+The documents that match. One document that does not fit the struct stops it with
+[`Error.BadDocument`](#error): see [`Find.all_checked`](#find-all-checked). Without a limit, it fails with [`Error.TooMany`](#error) if more than
+[`MAX_WITHOUT_LIMIT`](#max-without-limit) documents match.
+
+<a id="checked"></a>
+
+### `Checked`
+
+```blood reference
+pub struct Checked<M> {
+    pub good: Vec<M>,
+    pub bad: Vec<BadDocument>,
+}
+```
+
+The result of [`Find.all_checked`](#find-all-checked).
+
+<a id="baddocument"></a>
+
+### `BadDocument`
+
+```blood reference
+pub struct BadDocument {
+    /// The `_id` as text.
+    pub id: str,
+    /// The field that is wrong, such as `address.city`.
+    pub path: str,
+    pub problem: str,
+}
+```
+
+A stored document that does not fit its struct.
+
+<a id="find-all-checked"></a>
+
+### `Find.all_checked`
+
+```blood reference
+pub fn Find.all_checked<M: Model + bson.Decode>(q: Find<M>) -> Checked<M> from {} needs
+```
+
+As [`Find.all`](#find-all), but it reports the bad documents and does not stop. A report has the first
+problem of each document. Use it to repair old documents.
+
+<a id="find-first"></a>
+
+### `Find.first`
+
+```blood reference
+pub fn Find.first<M: Model + bson.Decode>(q: Find<M>) -> Option<M> from {} needs
+```
+
+The first document that matches.
+
+<a id="find-count"></a>
+
+### `Find.count`
+
+```blood reference
+pub fn Find.count<M: Model>(q: Find<M>) -> u64 needs
+```
+
+The number of documents that `all` would return, without a maximum of its own.
+
+## Writes
+
+<a id="insert"></a>
+
+### `Insert`
+
+```blood reference
+pub struct Insert<M> {
+    // private fields
+}
+```
+
+A new document of model `M`.
+
+<a id="insert-fn"></a>
+
+### `insert`
+
+```blood reference
+pub fn insert<M, N: bson.Encode>(new: N) -> Insert<M> from {}
+```
+
+Starts an insert. `Item.insert(new)` calls this.
+
+<a id="insert-run"></a>
+
+### `Insert.run`
+
+```blood reference
+pub fn Insert.run<M: Model + bson.Encode + bson.Decode>(q: Insert<M>) -> M from {} needs
+```
+
+Checks the rules, stores the document and returns it with its ID and its defaults.
+
+<a id="change"></a>
+
+### `Change`
+
+```blood reference
+pub enum Change<V> {
+    Unchanged,
+    Set(V),
+}
+```
+
+A change to a field that always has a value.
+
+<a id="optionalchange"></a>
+
+### `OptionalChange`
+
+```blood reference
+pub enum OptionalChange<V> {
+    Unchanged,
+    Set(V),
+    /// Removes the field.
+    Clear,
+}
+```
+
+A change to an optional field.
+
+<a id="fieldchange"></a>
+
+### `FieldChange`
+
+```blood reference
+pub struct FieldChange {
+    // private fields
+}
+```
+
+What one field of a patch does.
+
+<a id="patch"></a>
+
+### `Patch`
+
+```blood reference
+pub trait Patch {
+    fn changes(p: Self) -> Vec<FieldChange> from {};
+}
+```
+
+The changes of a patch such as `Item.Patch`. `@derive(typeo.Model)` implements it.
+
+<a id="number"></a>
+
+### `Number`
+
+```blood reference
+pub trait Number {}
+```
+
+Numbers, which `inc` can change.
+
+<a id="update"></a>
+
+### `Update`
+
+```blood reference
+pub struct Update<M, P> {
+    // private fields
+}
+```
+
+A change to documents of model `M`. `P` is its patch, such as `Item.Patch`.
+
+<a id="update-fn"></a>
+
+### `update`
+
+```blood reference
+pub fn update<M, P>(filter: Filter<M>, many: bool) -> Update<M, P> from {}
+```
+
+Starts an update. `Item.update_one(filter)` and `Item.update_many(filter)` call this.
+
+<a id="update-set"></a>
+
+### `Update.set`
+
+```blood reference
+pub fn Update.set<M, P: Patch>(move u: Update<M, P>, patch: P) -> Update<M, P>
+```
+
+Changes the fields that `patch` gives. The other fields stay the same.
+
+<a id="update-inc"></a>
+
+### `Update.inc`
+
+```blood reference
+pub fn Update.inc<M, P, V: bson.Encode + Number>(move u: Update<M, P>, field: Field<M, V>, by: V) -> Update<M, P>
+```
+
+Adds `by` to a number. A negative `by` subtracts.
+
+typeo does not know the stored number, so it cannot check a rule such as `min: 0` here. Put the
+limit in the filter: `f.stock.gte(2)` before `.inc(f.stock, -2)`.
+
+<a id="update-push"></a>
+
+### `Update.push`
+
+```blood reference
+pub fn Update.push<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P>
+```
+
+Adds `item` to the end of an array.
+
+<a id="update-add-to-set"></a>
+
+### `Update.add_to_set`
+
+```blood reference
+pub fn Update.add_to_set<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P>
+```
+
+Adds `item` to an array that does not have it.
+
+<a id="update-pull"></a>
+
+### `Update.pull`
+
+```blood reference
+pub fn Update.pull<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, Vec<E>>, item: E) -> Update<M, P>
+```
+
+Removes each element that is equal to `item` from an array.
+
+<a id="update-run"></a>
+
+### `Update.run`
+
+```blood reference
+pub fn Update.run<M: Model, P>(u: Update<M, P>) -> UpdateCounts needs
+```
+
+Checks the rules and sends the update.
+
+<a id="delete"></a>
+
+### `Delete`
+
+```blood reference
+pub struct Delete<M> {
+    // private fields
+}
+```
+
+Removes documents of model `M`.
+
+<a id="delete-fn"></a>
+
+### `delete`
+
+```blood reference
+pub fn delete<M>(filter: Filter<M>, many: bool) -> Delete<M> from {}
+```
+
+Starts a delete. `Item.delete_one(filter)` and `Item.delete_many(filter)` call this.
+
+<a id="delete-run"></a>
+
+### `Delete.run`
+
+```blood reference
+pub fn Delete.run<M: Model>(q: Delete<M>) -> u64 needs
+```
+
+Sends the delete and returns the number of deleted documents.
+
+## Rules
+
+<a id="rule"></a>
+
+### `Rule`
+
+```blood reference
+pub struct Rule {
+    /// The field's name in MongoDB.
+    pub field: str,
+    pub limit: Limit,
+}
+```
+
+One rule of a field, from an attribute such as `@typeo.Model(min: 0)`.
+
+<a id="limit"></a>
+
+### `Limit`
+
+```blood reference
+pub enum Limit {
+    /// The smallest number.
+    Min(i64),
+    /// The largest number.
+    Max(i64),
+    /// The fewest characters.
+    MinLen(i64),
+    /// The most characters.
+    MaxLen(i64),
+}
+```
+
+The limit of a [`Rule`](#rule).
+
+## Indexes
+
+<a id="spec"></a>
+
+### `Spec`
+
+```blood reference
+pub struct Spec {
+    // private fields
+}
+```
+
+The indexes that a collection must have. `Item.spec()`, [`index`](#index-fn) and [`unique_index`](#unique-index-fn) make one.
+
+<a id="indexdefinition"></a>
+
+### `IndexDefinition`
+
+```blood reference
+pub struct IndexDefinition {
+    // private fields
+}
+```
+
+One index of a [`Spec`](#spec).
+
+<a id="index-fn"></a>
+
+### `index`
+
+```blood reference
+pub fn index<M: Model>(fields: [Order<M>]) -> Spec from {}
+```
+
+An index on fields of one model, in order: `typeo.index([f.name.asc(), f.stock.desc()])`.
+
+<a id="unique-index-fn"></a>
+
+### `unique_index`
+
+```blood reference
+pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {}
+```
+
+An index that refuses a second document with the same values. MongoDB counts a missing field as
+a value here.
+
+<a id="indexname"></a>
+
+### `IndexName`
+
+```blood reference
+pub struct IndexName {
+    pub collection: str,
+    pub name: str,
+}
+```
+
+The name of an index in a collection.
+
+<a id="syncreport"></a>
+
+### `SyncReport`
+
+```blood reference
+pub struct SyncReport {
+    /// Indexes that it made.
+    pub created: Vec<IndexName>,
+    /// Indexes on the correct fields with different options, such as an index that is not unique.
+    /// The rule of the model does not apply until you replace them.
+    pub different: Vec<IndexName>,
+    /// Indexes that no definition names.
+    pub unknown: Vec<IndexName>,
+}
+```
+
+What [`sync_indexes`](#sync-indexes-fn) did and found.
+
+<a id="sync-indexes-fn"></a>
+
+### `sync_indexes`
+
+```blood reference
+pub fn sync_indexes(specs: [Spec]) -> SyncReport from {} needs
+```
+
+Makes the missing indexes. It never changes or deletes an index: the report shows the rest.
+
+Call it in a deployment step, not at each start. It fails with [`Error.Duplicate`](#error) if stored
+documents break a new unique index. Indexes that it made before the error stay.
+
+```blood
+typeo.sync_indexes([Item.spec(), typeo.index([f.name.asc(), f.stock.desc()])])?
+```
+
+## Raw BSON
+
+<a id="rawaggregate"></a>
+
+### `RawAggregate`
+
+```blood reference
+pub struct RawAggregate<M, R> {
+    // private fields
+}
+```
+
+An aggregation on the collection of `M` that gives an `R` for each document of its result.
+
+<a id="raw-aggregate-fn"></a>
+
+### `raw_aggregate`
+
+```blood reference
+pub fn raw_aggregate<M, R>(pipeline: Vec<bson.Document>) -> RawAggregate<M, R> from {}
+```
+
+typeo does not check the stages, so never build them from a document that a user sent.
+`R` can be a struct with `@derive(typeo.Nested)`, or a `bson.Document`.
+
+<a id="rawaggregate-all"></a>
+
+### `RawAggregate.all`
+
+```blood reference
+pub fn RawAggregate.all<M: Model, R: bson.Decode>(q: RawAggregate<M, R>) -> Vec<R> from {} needs
+```
+
+Runs the aggregation. It has no maximum, so add a `$limit` stage if the result can be large.
+
+## Errors
+
+<a id="error"></a>
+
+### `Error`
+
+```blood reference
+pub enum Error {
+    /// A value breaks a rule, or an update cannot work. typeo sent nothing.
+    Invalid { field: str, rule: str },
+    /// A stored document does not fit the struct. Repair the document.
+    BadDocument { id: str, path: str, problem: str },
+    /// `.all()` has no limit, and more than `limit` documents match. Add `.limit(n)`.
+    TooMany { limit: u64 },
+    /// A unique index refused the write. `index` is its name, such as `sku_1`.
+    Duplicate { index: str },
+    /// The connection stopped after the send, so the write possibly happened. Read the document
+    /// before you try again: a second `.inc()` could change it two times.
+    OutcomeUnknown,
+    /// The driver reported a different error.
+    Store { message: str },
+}
+```
+
+The failure of each query.
+
+## The live layer
+
+<a id="live"></a>
+
+### `Live`
+
+```blood reference
+pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.StoreError }
+```
+
+Sends the commands of typeo to one database.
+
+```blood
+let client = mongo.Client.connect(url)?
+defer client.close()
+let db = client.database("shop")
+provide { typeo.mongo.Live(db) } { .. }
+```
+
+For a transaction, use the database of a session: `let db = session.database("shop")`.
+The layer fails if the system has no random bytes for new IDs.
+
+## The recorder
+
+<a id="command"></a>
+
+### `Command`
+
+```blood reference
+pub enum Command {
+    Find(FindCommand),
+    Count(CountCommand),
+    Insert(InsertCommand),
+    Update(UpdateCommand),
+    Delete(DeleteCommand),
+    Aggregate(AggregateCommand),
+    ListIndexes(str),
+    CreateIndex(IndexCommand),
+}
+```
+
+A command that the [`Recorder`](#recorder) got.
+
+<a id="reply"></a>
+
+### `Reply`
+
+```blood reference
+pub enum Reply {
+    /// For `find`, `aggregate` and `list_indexes`.
+    Documents(Vec<bson.Document>),
+    /// For `count`, and the number of deleted documents for `delete`.
+    Count(u64),
+    /// For `insert`.
+    Inserted,
+    /// For `update`.
+    Updated(UpdateCounts),
+    /// For `create_index`.
+    IndexCreated,
+    /// The next command fails, whatever it is.
+    Failure(StoreError),
+}
+```
+
+An answer that a test prepares for the [`Recorder`](#recorder).
+
+<a id="recordercontrol"></a>
+
+### `RecorderControl`
+
+```blood reference
+pub service RecorderControl {
+    /// Adds the answer for the next command that has none.
+    fn reply(answer: Reply)
+    /// The commands, first one first.
+    fn sent() -> Vec<Command>
+}
+```
+
+Controls the [`Recorder`](#recorder) from a test.
+
+<a id="recorder"></a>
+
+### `Recorder`
+
+```blood reference
+pub layer Recorder: Store, RecorderControl
+```
+
+Records each command and gives the answers that the test prepared, in order. It does not
+evaluate filters. A command without the correct answer fails, so a test cannot pass by accident.
+
+Its IDs are 000000000000000000000001, 000000000000000000000002, and so on.
+
+## The store
+
+<a id="storeerror"></a>
+
+### `StoreError`
+
+```blood reference
+pub enum StoreError {
+    /// A unique index refused the write.
+    Duplicate { index: str },
+    /// The write possibly happened.
+    OutcomeUnknown,
+    Failed { message: str },
+}
+```
+
+The failure of a [`Store`](#store) command. A query changes it into an [`Error`](#error).
+
+<a id="findcommand"></a>
+
+### `FindCommand`
+
+```blood reference
+pub struct FindCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub sort: bson.Document,
+    pub skip: u64,
+    /// The maximum number of documents. It is never 0.
+    pub limit: u64,
+}
+```
+
+A read.
+
+<a id="countcommand"></a>
+
+### `CountCommand`
+
+```blood reference
+pub struct CountCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+}
+```
+
+A count.
+
+<a id="insertcommand"></a>
+
+### `InsertCommand`
+
+```blood reference
+pub struct InsertCommand {
+    pub collection: str,
+    pub document: bson.Document,
+}
+```
+
+An insert of one document.
+
+<a id="updatecommand"></a>
+
+### `UpdateCommand`
+
+```blood reference
+pub struct UpdateCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub update: bson.Document,
+    pub many: bool,
+}
+```
+
+An update. `many` is false for one document.
+
+<a id="updatecounts"></a>
+
+### `UpdateCounts`
+
+```blood reference
+pub struct UpdateCounts {
+    /// Documents that the filter selected.
+    pub matched: u64,
+    /// Documents that changed. This is less than `matched` if some already had the new values.
+    pub modified: u64,
+}
+```
+
+The result of an update.
+
+<a id="deletecommand"></a>
+
+### `DeleteCommand`
+
+```blood reference
+pub struct DeleteCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub many: bool,
+}
+```
+
+A delete. `many` is false for one document.
+
+<a id="aggregatecommand"></a>
+
+### `AggregateCommand`
+
+```blood reference
+pub struct AggregateCommand {
+    pub collection: str,
+    pub pipeline: Vec<bson.Document>,
+}
+```
+
+An aggregation.
+
+<a id="indexcommand"></a>
+
+### `IndexCommand`
+
+```blood reference
+pub struct IndexCommand {
+    pub collection: str,
+    /// The path and the direction of each field, in order.
+    pub keys: bson.Document,
+    pub unique: bool,
+    /// The index leaves out documents that do not have the field.
+    pub sparse: bool,
+}
+```
+
+A new index.
+
+<a id="store"></a>
+
+### `Store`
+
+```blood reference
+pub service Store {
+    /// Makes an ID. This does not use the network.
+    fn new_id() -> bson.ObjectId
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
+    fn count(c: CountCommand) -> u64 fails { StoreError }
+    fn insert(c: InsertCommand) fails { StoreError }
+    fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
+    fn delete(c: DeleteCommand) -> u64 fails { StoreError }
+    fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
+    /// The definitions of the indexes. The list is empty if the collection does not exist.
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { StoreError }
+    fn create_index(c: IndexCommand) fails { StoreError }
+}
+```
+
+Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.

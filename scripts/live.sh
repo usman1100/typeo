@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts a disposable MongoDB server in Docker, runs the live tests, the stock example and the
-# program of the README against it, and removes it. The server is a replica set, because transactions need one.
+# code of the documentation against it, and removes it. The server is a replica set, because transactions need one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,8 +18,10 @@ for _ in $(seq 60); do ready 'db.hello().isWritablePrimary' | grep -q true && br
 ready 'db.hello().isWritablePrimary' | grep -q true || { echo "MongoDB did not start" >&2; exit 1; }
 
 url="mongodb://127.0.0.1:$port/?replicaSet=rs0"
+# The documents are checked in temporary folders, so this can run at the same time.
+MONGO_URL=$url python3 scripts/docs.py & docs=$!
 TYPEO_TEST_URL=$url blood test typeo_mongo --tag live
 
 MONGO_URL=$url blood run stock.main | diff examples/stock/expected.txt -
-MONGO_URL=$url python3 scripts/readme.py
-echo "ok: live tests, the stock example and the README"
+wait "$docs"
+echo "ok: live tests, the stock example and the documentation"

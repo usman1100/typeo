@@ -8,6 +8,7 @@ pub struct Spec {
     priv indexes: Vec<IndexDefinition>,
 }
 
+/// One index of a [[Spec]].
 @derive(Eq, Show)
 pub struct IndexDefinition {
     priv keys: bson.Document,

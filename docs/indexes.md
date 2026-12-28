@@ -1,0 +1,61 @@
+# Indexes
+
+`unique` and `index` on a field define an index. `typeo.sync_indexes` makes it.
+
+```blood
+let report = typeo.sync_indexes([
+    Item.spec(),
+    Customer.spec(),
+    typeo.index([f.grade.asc(), f.stock.desc()]),
+])?
+```
+
+Call it in a deployment step, not at each start of the program. Give it all models: typeo cannot find them itself.
+
+## More than one field
+
+`typeo.index([..])` and `typeo.unique_index([..])` take typed fields, in order. A nested field works too.
+
+```blood
+let by_city = typeo.index([c.address.at(a.city).asc(), c.name.asc()])
+let one_name_per_city = typeo.unique_index([c.address.at(a.city).asc(), c.name.asc()])
+```
+
+Fields of two models in one index stop the build.
+
+## The report
+
+`sync_indexes` makes the missing indexes. It never changes or deletes an index.
+
+| Field | Contains | What to do |
+|---|---|---|
+| `created` | Indexes that it made | Nothing |
+| `different` | Indexes on the correct fields, with other options | Replace them. **The rule of your model does not apply**: for example, the index is not unique |
+| `unknown` | Indexes that no definition names | Delete them if nothing uses them |
+
+```blood
+let report = typeo.sync_indexes([Item.spec()])?
+for i in report.different { std.sys.Stdio.write_out("Replace ${i.collection}.${i.name}\n")? }
+for i in report.unknown { std.sys.Stdio.write_out("Not in a model: ${i.collection}.${i.name}\n")? }
+```
+
+To delete an index, use the driver:
+
+```blood
+client.collection("shop", "items").drop_index("stock_1")?
+```
+
+The name comes from the fields and their directions, such as `sku_1` or `grade_1_stock_-1`. typeo compares the fields and
+the options, not the name.
+
+## Unique and optional
+
+Many documents can have no value in a `unique` optional field, such as `email` in `Customer`. typeo makes this index
+sparse, so MongoDB leaves out the documents that do not have the field.
+
+`typeo.unique_index` is not sparse. There, a missing field counts as a value, and two documents without it are equal.
+
+## If documents already break the index
+
+`sync_indexes` fails with `Duplicate { index }`, and MongoDB does not make that index. Indexes that it made before the
+error stay. Repair the documents and call it again: it continues with the missing indexes.

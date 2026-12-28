@@ -1,6 +1,7 @@
 /// The boundary between typeo and the driver.
 namespace typeo
 
+/// The failure of a [[Store]] command. A query changes it into an [[Error]].
 pub enum StoreError {
     /// A unique index refused the write.
     Duplicate { index: str },
@@ -9,6 +10,7 @@ pub enum StoreError {
     Failed { message: str },
 }
 
+/// A read.
 @derive(Eq, Show)
 pub struct FindCommand {
     pub collection: str,
@@ -19,18 +21,21 @@ pub struct FindCommand {
     pub limit: u64,
 }
 
+/// A count.
 @derive(Eq, Show)
 pub struct CountCommand {
     pub collection: str,
     pub filter: bson.Document,
 }
 
+/// An insert of one document.
 @derive(Eq, Show)
 pub struct InsertCommand {
     pub collection: str,
     pub document: bson.Document,
 }
 
+/// An update. `many` is false for one document.
 @derive(Eq, Show)
 pub struct UpdateCommand {
     pub collection: str,
@@ -39,6 +44,7 @@ pub struct UpdateCommand {
     pub many: bool,
 }
 
+/// The result of an update.
 @derive(Copy, Eq, Show)
 pub struct UpdateCounts {
     /// Documents that the filter selected.
@@ -47,6 +53,7 @@ pub struct UpdateCounts {
     pub modified: u64,
 }
 
+/// A delete. `many` is false for one document.
 @derive(Eq, Show)
 pub struct DeleteCommand {
     pub collection: str,
@@ -54,12 +61,14 @@ pub struct DeleteCommand {
     pub many: bool,
 }
 
+/// An aggregation.
 @derive(Eq, Show)
 pub struct AggregateCommand {
     pub collection: str,
     pub pipeline: Vec<bson.Document>,
 }
 
+/// A new index.
 @derive(Eq, Show)
 pub struct IndexCommand {
     pub collection: str,

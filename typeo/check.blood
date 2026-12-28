@@ -9,6 +9,7 @@ pub struct Rule {
     pub limit: Limit,
 }
 
+/// The limit of a [[Rule]].
 @derive(Copy, Eq, Show)
 pub enum Limit {
     /// The smallest number.

@@ -7,11 +7,13 @@ pub struct Id<M> {
     pub raw: bson.ObjectId,
 }
 
+/// Makes a typed ID from an `ObjectId`. Nothing checks that a document has this ID.
 pub fn Id.from_raw<M>(raw: bson.ObjectId) -> Id<M> { Id { raw } }
 
 /// Reads 24 hex digits, such as an ID from a URL.
 pub fn Id.parse<M>(text: str) -> Id<M> fails { bson.Error } { Id { raw: bson.ObjectId.parse(text)? } }
 
+/// The ID as 24 hex digits, such as for a URL.
 pub fn Id.to_hex<M>(id: Id<M>) -> str { id.raw.to_hex() }
 
 impl<M> bson.Encode for Id<M> {

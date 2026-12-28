@@ -123,115 +123,41 @@ Bolt: 2
 
 Now write `f.stok` in place of `f.stock`, and run `blood check`. The build stops.
 
-## Models
-
-| Attribute | On | Effect |
-|---|---|---|
-| `collection: "items"` | the struct | The name of the collection. Necessary |
-| `id` | one field | The field is stored as `_id`. Necessary. typeo makes the value of a `typeo.Id<Item>` |
-| `unique`, `index` | a field | An index, which `typeo.sync_indexes` makes |
-| `min`, `max` | a number | `insert` and `.Set(v)` refuse other values |
-| `min_len`, `max_len` | text | The same, for the number of characters |
-
-A field with a default can be left out of an insert. An `Option` field with no value is not stored.
-
-A struct in a field or in an array needs `@derive(typeo.Nested)`, and an enum needs
-`@derive(bson.Model)`. A nested struct cannot have rules or indexes of its own. A named refined type,
-such as `type Stock = i64 where self >= 0`, works in both kinds of struct, but not in an `Option`.
-
-## Read
-
-Only `all`, `all_checked`, `first`, `count` and `run` go to the network. Each needs `typeo.Store`, so
-the signature of your function shows it.
-
-| Code | Selects |
-|---|---|
-| `f.stock.eq(5)`, `ne`, `lt`, `lte`, `gt`, `gte` | A comparison. `ne` also selects documents without the field |
-| `f.sku.one_of(["B-10", "N-10"])` | One of the values |
-| `f.note.is_missing()` | Documents without the field |
-| `a.and(b)`, `a.or(b)`, `a.not()` | Combined filters |
-| `f.address.at(a.city).eq("Lahore")` | A nested field, where `a` is `Address.fields()` |
-| `f.tags.has("new")` | An array that has the value |
-| `f.orders.any(o.sku.eq("B-10").and(o.pieces.gt(5)))` | An array with one element that matches both |
-| `typeo.every()` | All documents |
-
-- `.all()` without `.limit(n)` fails if more than 1,000 documents match. It never cuts the result.
-- `.all()` stops at the first document that does not fit the struct. `.all_checked()` returns the good
-  documents, and the ID, the path and the problem of each bad document.
-- `typeo.raw_filter` and `typeo.raw_aggregate<Item, R>` accept BSON for all other cases. typeo does
-  not check it, so never build it from data that a user sent.
-
-## Write
+## What you get
 
 ```blood
-Item.update_one(filter).set(.{ name: .Set("Nut"), note: .Clear }).run()?
-Item.update_many(filter).inc(f.stock, 5).run()?
-Item.update_one(filter).push(f.tags, "new").run()?     // also add_to_set and pull
-Item.delete_many(filter).run()?
+// Filters know the type of each field, also in nested structs and arrays.
+let in_lahore = c.address.at(a.city).eq("Lahore")
+let large_order = c.lines.any(l.sku.eq("B-10").and(l.pieces.gt(5)))
+let customers = Customer.find(in_lahore.and(large_order)).sort(c.name.asc()).limit(20).all()?
+
+// Updates name only what changes.
+Item.update_one(f.sku.eq("B-10")).set(.{ name: .Set("Bolt M6"), note: .Clear }).inc(f.stock, 5).run()?
+
+// Indexes come from the model.
+let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stock.desc()])])?
 ```
 
-typeo does not know the stored number, so `min: 0` cannot protect `.inc()`. Put the limit in the
-filter, as `sell` does.
+- **Visible network calls.** Only a function with `needs { typeo.Store }` can use the database.
+- **Checks before a write.** A value that breaks a rule, such as `min: 0`, is not sent.
+- **Clear reports about old documents.** `.all_checked()` lists each document that does not fit the struct.
+- **Tests without a server.** `typeo.Recorder` records each command.
+- **The driver stays in reach.** Use raw BSON, or mongo.blood directly, for all other cases.
 
-| Error | Meaning | What to do |
-|---|---|---|
-| `Invalid { field, rule }` | A value breaks a rule. typeo sent nothing | Show the message |
-| `BadDocument { id, path, problem }` | A stored document does not fit the struct | Repair the document |
-| `Duplicate { index }` | A unique index refused the write | Tell the user that the value exists |
-| `TooMany { limit }` | `.all()` has no limit and too many documents match | Add `.limit(n)` |
-| `OutcomeUnknown` | The connection stopped after the send | Read the document before you try again |
-| `Store { message }` | Any other error of the driver | Record it and stop |
+## Documentation
 
-typeo never repeats a write. After `OutcomeUnknown`, a second `.inc()` could change the stock two times.
-
-## Indexes
-
-```blood
-let r = typeo.sync_indexes([Item.spec(), typeo.index([f.name.asc(), f.stock.desc()])])?
-```
-
-Call it in a deployment step. It makes the missing indexes, and it never changes or deletes one.
-Examine `r.different` and `r.unknown`: an index in `different` does not do what the model says.
-
-## Transactions
-
-Write the block directly, with a layer for the session. MongoDB needs a replica set for this.
-
-```blood
-let session = client.start_session()?
-defer session.close()
-let inside = session.database("shop")
-session.begin()?
-provide { typeo.mongo.Live(inside) } {
-    // The queries here are in the transaction.
-}
-session.commit()?
-```
-
-Do not move the block into a helper that takes a closure. In Blood, a closure keeps the service of the
-location where you wrote it, so its queries would run outside the transaction, with no error.
-
-## Tests without a server
-
-`typeo.Recorder` records each command and gives the answers that you prepare. It does not evaluate
-filters.
-
-```blood
-test "a sale puts the limit in the filter" {
-    provide { typeo.Recorder } {
-        typeo.RecorderControl.reply(.Updated(typeo.UpdateCounts { matched: 0, modified: 0 }))
-        assert !sell(typeo.Id.from_raw(bson.ObjectId.ZERO), 2)?
-        assert typeo.RecorderControl.sent().len() == 1
-    }
-}
-```
-
-A test that names `bson` needs it in `deps`, with the same tag as in `typeo/package.blood`.
+- [Tutorial](docs/tutorial.md): build and test a small program.
+- Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [indexes](docs/indexes.md),
+  [change a model](docs/change-a-model.md), [transactions](docs/transactions.md), [errors](docs/errors.md),
+  [tests](docs/tests.md), [raw BSON](docs/raw.md).
+- [Reference](docs/reference.md), [how it works](docs/how-it-works.md) and [limits](docs/limits.md).
 
 ## Work on typeo
 
 ```sh
 blood check && blood lint && blood test --skip-tag live
-python3 build_errors/run.py    # wrong programs must not compile
-scripts/live.sh                # live tests, the example and this README, on MongoDB in Docker
+python3 build_errors/run.py             # wrong programs must not compile
+python3 scripts/docs.py                 # the code and the links in the documentation
+scripts/live.sh                         # the live tests and the documentation, on MongoDB in Docker
+python3 scripts/reference.py            # write docs/reference.md again, after a change of a comment
 ```

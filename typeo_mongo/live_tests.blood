@@ -317,3 +317,79 @@ test "live: a raw aggregation" {
         }
     }
 }
+
+// Facts that docs/ states. Change the docs if one of these tests changes.
+
+@tag("live")
+test "live: a filter sees the stored document, not the defaults of the struct" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_facts")?
+        defer client.close()
+        let db = client.database("typeo_facts")
+        let raw = db.collection("items")
+        raw.insert_one(bson.doc().with("sku", "old"))?
+        raw.insert_one(bson.doc().with("sku", "null").with("stock", 9i64).with("note", bson.Value.Null))?
+        provide { typeo.mongo.Live(db) } {
+            let f = Item.fields()
+            // The old document reads as `stock: 0`, but no comparison selects it.
+            assert Item.find(f.sku.eq("old")).first()? is .Some(item) && item.stock == 0
+            assert Item.find(f.stock.lt(5)).count()? == 0
+            assert Item.find(f.stock.eq(0)).count()? == 0
+            assert Item.find(f.stock.lt(5).or(f.stock.is_missing())).count()? == 1
+            assert Item.update_many(f.stock.is_missing()).set(.{ stock: .Set(0) }).run()?.modified == 1
+            assert Item.find(f.stock.lt(5)).count()? == 1
+            // A stored null is not a missing field.
+            assert Item.find(f.note.is_missing()).count()? == 1
+            assert Item.find(typeo.raw_filter<Item>(bson.doc().with("note", bson.Value.Null))).count()? == 2
+            // `.inc` makes a field that is missing.
+            Item.update_one(f.sku.eq("old")).push(f.tags, "a").run()?
+            assert Item.find(f.tags.has("a")).count()? == 1
+        }
+    }
+}
+
+/// The wrong helper of docs/transactions.md.
+priv fn wrong_transaction(session: mongo.Session, body: () -> () fails E) needs { mongo.Io } fails { E, typeo.StoreError, mongo.Error } {
+    let inside = session.database("typeo_trap")
+    session.begin()?
+    provide { typeo.mongo.Live(inside) } { body()? }
+    session.abort()
+}
+
+@tag("live")
+test "live: a closure runs outside the transaction of a helper" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_trap")?
+        defer client.close()
+        let db = client.database("typeo_trap")
+        db.create_collection("items")?
+        let session = client.start_session()?
+        defer session.close()
+        provide { typeo.mongo.Live(db) } {
+            wrong_transaction(session) { let _ = Item.insert(.{ sku: "B-10" }).run()? }?
+            // The helper aborted, but the document is there.
+            assert Item.find(typeo.every()).count()? == 1
+        }
+    }
+}
+
+/// Inserts in a transaction, and closes the session without a commit.
+priv fn leave_open(client: mongo.Client) needs { mongo.Io } fails { mongo.Error, typeo.Error, typeo.StoreError } {
+    let session = client.start_session()?
+    defer session.close()
+    let inside = session.database("typeo_open")
+    session.begin()?
+    provide { typeo.mongo.Live(inside) } { let _ = Item.insert(.{ sku: "B-10" }).run()? }
+}
+
+@tag("live")
+test "live: closing a session drops its open transaction" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_open")?
+        defer client.close()
+        let db = client.database("typeo_open")
+        db.create_collection("items")?
+        leave_open(client)?
+        provide { typeo.mongo.Live(db) } { assert Item.find(typeo.every()).count()? == 0 }
+    }
+}

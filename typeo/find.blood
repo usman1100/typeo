@@ -4,7 +4,7 @@ namespace typeo
 /// The most documents that [[Find.all]] returns without a limit.
 pub const MAX_WITHOUT_LIMIT: u64 = 1000
 
-/// A read of model `M`. Only `all`, `first` and `count` go to the network.
+/// A read of model `M`. Only `all`, `all_checked`, `first` and `count` go to the network.
 pub struct Find<M> {
     priv filter: Filter<M>,
     priv order: bson.Document,
@@ -24,6 +24,7 @@ pub fn Find.sort<M>(move q: Find<M>, order: Order<M>) -> Find<M> {
     q
 }
 
+/// Leaves out the first `n` documents. Use it with a sort.
 pub fn Find.skip<M>(move q: Find<M>, n: u64) -> Find<M> {
     q.skipped = n
     q
