@@ -8,7 +8,9 @@
   function that has the names of the guides, such as `f`. The tests of the blocks run too.
 - The packages come from a temporary Git repository with the working files and the tag of this version,
   so this also checks that a user can install typeo.
-- A block with `error="text"` must stop the build with this text.
+- A block with `error="text"` must stop the build with this text. A `text error` block shows the error of the block
+  before it, on more than one line if necessary.
+- A `part` block repeats lines of the program on the same page.
 """
 import json
 import os
@@ -25,7 +27,7 @@ PAGES = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *so
 BLOCK = re.compile(r"^```(\w*) ?([^\n]*)\n(.*?)^```$", re.S | re.M)
 DECLARATION = re.compile(r"(///|@|pub |priv |fn |struct |enum |type |test )")
 WRAPPER = """
-fn {name}(client: mongo.Client) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }} fails {{ mongo.Error, bson.Error, typeo.Error, std.sys.IoError }} {{
+fn {name}(client: mongo.Client, id: typeo.Id<Item>, from: typeo.Id<Item>, to: typeo.Id<Item>) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }} fails {{ mongo.Error, bson.Error, typeo.Error, std.sys.IoError }} {{
     let (f, c, a, l) = (Item.fields(), Customer.fields(), Address.fields(), Line.fields())
 {body}
     return
@@ -164,7 +166,12 @@ blocks = []
 for page in PAGES:
     text = page.read_text()
     for m in BLOCK.finditer(text):
-        if m.group(1) == "blood" or m.group(2) == "file=output":
+        if m.group(2) == "error":
+            blocks[-1] = (*blocks[-1][:2], f'error="{" ".join(m.group(3).split())}"', blocks[-1][3])
+        elif m.group(2) == "part":
+            if m.group(3) not in text[: m.start()] + text[m.end() :]:
+                fail(f"{page.name}: a `part` block is different from the program")
+        elif m.group(1) == "blood" or m.group(2) == "file=output":
             blocks.append((page, text[: m.start()].count("\n") + 1, m.group(2), m.group(3)))
 links()
 temporary = tempfile.TemporaryDirectory()
