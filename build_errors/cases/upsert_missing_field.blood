@@ -1,0 +1,4 @@
+// error: name
+namespace cases
+
+pub fn upsert_missing_field() -> typeo.Update<Item, Item.Patch> from {} { Item.upsert_one(typeo.every(), .{ grade: .New }) }

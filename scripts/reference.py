@@ -15,7 +15,7 @@ SECTIONS = [
     ("Fields", ["field"]),
     ("Filters", ["filter"]),
     ("Reads", ["find"]),
-    ("Writes", ["write"]),
+    ("Writes", ["write", "upsert"]),
     ("Rules", ["check"]),
     ("Indexes", ["index"]),
     ("Raw BSON", ["raw"]),

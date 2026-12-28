@@ -15,6 +15,34 @@ build:
 let wrong = Item.insert(.{ name: "Bolt" })
 ```
 
+### Many documents
+
+`insert_many` sends the documents in one command, or in a few if there are very many.
+
+```blood
+let made = Item.insert_many([
+    .{ sku: "B-10", name: "Bolt", stock: 5 },
+    .{ sku: "N-10", name: "Nut" },
+]).run()?
+```
+
+typeo checks all documents first. If one breaks a rule, it sends nothing, and the field in `Invalid` starts with the position of
+the document: `1.stock` is the stock of the second one.
+
+MongoDB stores the documents in order, and stops at the first that it refuses. The documents before it stay:
+
+```blood
+fn add_all(new: Vec<Item.New>) -> str needs { typeo.Store } fails { typeo.Error } {
+    match (try Item.insert_many(new).run()) {
+        .Ok(made) => "Stored ${made.len()}",
+        .Err(.InsertStopped { stored, cause: .Duplicate { index } }) => "Stored $stored. The next one is a duplicate in $index",
+        .Err(e) => fail e.clone(),
+    }
+}
+```
+
+If all documents or none must be stored, use a [transaction](transactions.md).
+
 ## Update
 
 `update_one` changes one of the selected documents. `update_many` changes all of them.
@@ -49,6 +77,50 @@ let changed = result.modified == 1
 
 `matched` is the number of selected documents. `modified` is smaller if a document already had the new value. An
 update that selects nothing is not an error, so examine `matched`.
+
+## Insert or update
+
+`upsert_one` changes the document that matches. If there is none, it inserts the new document that you give:
+
+```blood
+let delivery = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10", name: "Bolt" }).inc(f.stock, 5).run()?
+let is_new = delivery.inserted == 1
+```
+
+The new document is an `Item.New`, as for `insert`, so it always fits the struct. The steps also apply to it: here, a new
+item has a stock of 5. Without a step, a document that matches stays the same.
+
+- Give the same values in the filter and in the new document. If they are different, the next call does not find the document,
+  and inserts one more.
+- Add a [unique index](indexes.md) on the field of the filter. Without it, two calls at the same time can both insert. With
+  it, one of them can fail with `Duplicate`: call it again, and it changes the document.
+
+typeo sends nothing and gives `Invalid` if the inserted document could be different from what you wrote:
+
+| In the update | The new document must have |
+|---|---|
+| `.inc(f.stock, 5)` | `stock: 0`, and 5 must keep the rules of `stock` |
+| `.push(f.tags, "new")` or `.add_to_set(f.tags, "new")` | an empty `tags` |
+| a step on a nested field | the nested struct |
+| `f.note.eq("old")` in the filter | a `note`, or a `.set` of it, because MongoDB copies this value from the filter |
+| `.pull(f.tags, "new")` | This step is not possible |
+
+## Update and get the document
+
+`find_and_update` changes one document and returns it. MongoDB does both as one step, so no other user can change the
+document between them. `.sort()` selects which one, if more than one matches.
+
+```blood
+// Each worker gets a different item: the one with the most pieces first.
+let next = Item.find_and_update(f.grade.eq(.New)).sort(f.stock.desc()).set(.{ grade: .Set(.Used) }).run()?
+if next is .Some(item) { std.sys.Stdio.write_out("Work on ${item.name}\n")? }
+```
+
+`.run()` returns the document after the change. `.run_before()` returns it as it was before. The result is `.None` if no
+document matches.
+
+The steps are the same as for `update_one`. If the changed document does not fit the struct, you get `BadDocument`, but the
+change is stored.
 
 ## Change a number safely
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 (not released)
+
+- `Item.insert_many`: typeo checks all documents before it sends them. If MongoDB stops, `typeo.Error.InsertStopped` tells how
+  many are stored.
+- `Item.upsert_one`: changes a document, or inserts a full one. `UpdateCounts` has the new field `inserted`.
+- `Item.find_and_update`: changes one document and returns it, after or before the change.
+- `typeo.Recorder` can make more than 255 IDs. Before, the test stopped.
+
+Changes that can stop your build:
+
+- `typeo.Error` has the new variant `InsertStopped`. A `match` without a last arm for other errors needs it.
+- `typeo.Store` has the new operations `insert_many` and `find_and_update`, and `UpdateCommand` has the new field `upsert`. This
+  is important only if you wrote your own layer.
+
 ## 0.1.0 (2026-12-28)
 
 The first version. It needs Blood 0.0.25, bson.blood 0.1.3 and mongo.blood 0.2.2. It is tested with

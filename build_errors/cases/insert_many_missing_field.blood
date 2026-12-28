@@ -1,0 +1,4 @@
+// error: name
+namespace cases
+
+pub fn insert_many_missing_field() -> typeo.InsertMany<Item> from {} { Item.insert_many([.{ name: "Bolt", grade: .New }, .{ grade: .New }]) }

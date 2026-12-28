@@ -1,0 +1,135 @@
+/// An update that inserts a document if none matches.
+namespace typeo
+
+/// Starts an update with a new document. `Item.upsert_one(filter, new)` calls this.
+///
+/// If no document matches `filter`, MongoDB inserts `new`, and the other steps of the update apply to
+/// it: with `stock: 0` in `new`, `.inc(f.stock, 5)` stores 5. Without other steps, a document that
+/// matches does not change.
+///
+/// Two calls at the same time can both insert. Put a unique index on the field of the filter: one of
+/// them then fails with [[Error.Duplicate]], and you can call it again.
+pub fn upsert<M, P, N: bson.Encode>(filter: Filter<M>, new: N) -> Update<M, P> from {} {
+    let u: Update<M, P> = update(filter, false)
+    u.draft = .Some(try bson.to_document(new))
+    u
+}
+
+/// The part of the update that applies only to a new document. Together with the other steps, it
+/// makes a document that fits the struct, or fails before typeo sends it.
+priv fn on_insert<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>, draft: Result<bson.Document, bson.Error>) -> bson.Document from {} needs { Store } fails { Error } {
+    let given = equalities(u.filter.query)
+    let start = match draft {
+        .Ok(d) => d.clone(),
+        .Err(e) => fail not_valid(e),
+    }
+    // MongoDB gives the new document the ID of the filter, and refuses a different one.
+    for e in given {
+        if e.key != "_id" { continue }
+        if !start.contains("_id") {
+            start = with_id(start, e.value)
+        } else if !(start.get_view("_id") is .Some(id) && id == e.value) {
+            fail .Invalid { field: "_id", rule: "the same ID in the filter and in the new document" }
+        }
+    }
+    let (_, whole) = prepare<M>(.Ok(start))?
+
+    // MongoDB also copies the other equal values of the filter. A field that `whole` does not have
+    // would then come from the filter, and possibly be only a part of a nested struct.
+    for e in given {
+        let field = first_part(e.key)
+        if !whole.contains(field) && !u.sets.contains(field) && !u.unsets.contains(field) {
+            fail .Invalid { field, rule: "a value in the new document, because the filter has one" }
+        }
+    }
+    // The numbers that `inc` stores in a new document are known, so the rules can apply.
+    check_rules(u.incs, Model.rules<M>())?
+    try { Model.check_refined<M>(.Document(u.incs.clone()))? } catch { e => fail not_valid(e) }
+    for path in changed_paths(u) {
+        if path.contains(".") && !holds_parent(whole, path) {
+            fail .Invalid { field: path.clone(), rule: "its nested struct in the new document" }
+        }
+    }
+    let out = bson.doc()
+    for e in whole.entries() { place(u, e.key, e.value, mut out)? }
+    out
+}
+
+/// The paths that the steps of the update change.
+priv fn changed_paths<M, P>(u: Update<M, P>) -> Vec<str> from {} {
+    let out: Vec<str> = []
+    for d in [u.sets.clone(), u.unsets.clone(), u.incs.clone(), u.pushes.clone(), u.pulls.clone(), u.adds.clone()] {
+        for e in d.entries() { out.push(e.key.clone()) }
+    }
+    out
+}
+
+/// Adds the value at `path` to `out`, without the paths that a step changes: MongoDB refuses two
+/// changes of one path. A step must then give the same result as a change of `value`.
+priv fn place<M, P>(u: Update<M, P>, path: str, value: bson.Value, mut out: bson.Document) fails { Error } {
+    // These replace the value.
+    if u.sets.contains(path) || u.unsets.contains(path) { return }
+    if u.incs.contains(path) {
+        let zero = match value {
+            .Double(x) => x == 0.0,
+            _ => value.as_i64() == .Some(0),
+        }
+        if !zero { fail .Invalid { field: path.clone(), rule: "0 in the new document, because `inc` adds to it" } }
+        return
+    }
+    if u.pushes.contains(path) || u.adds.contains(path) {
+        if !(value is .Array(items) && items.is_empty()) {
+            fail .Invalid { field: path.clone(), rule: "an empty list in the new document, because a step adds to it" }
+        }
+        return
+    }
+    if u.pulls.contains(path) { fail .Invalid { field: path.clone(), rule: "no `pull` in an upsert" } }
+    let inside = "$path."
+    let split = for p in changed_paths(u) { if p.starts_with(inside) { break true } } else { false }
+    if split && value is .Document(d) {
+        for e in d.entries() { place(u, "$path.${e.key}", e.value, mut out)? }
+        return
+    }
+    out.push(path, value)
+}
+
+/// The fields that MongoDB copies from a filter into a new document: `$$eq`, alone or in `$$and`. A
+/// `$$in` with one value counts too, because MongoDB can change it into `$$eq`.
+priv fn equalities(query: bson.Document) -> Vec<bson.Entry> from {} {
+    let out: Vec<bson.Entry> = []
+    for e in query.entries() {
+        if e.key == r"$and" {
+            if e.value is .Array(parts) {
+                for part in parts { if part is .Document(d) { for x in equalities(d) { out.push(x.clone()) } } }
+            }
+            continue
+        }
+        if e.key.starts_with(r"$") { continue }
+        let .Document(d) = e.value else {
+            // Only a raw filter has a value without an operator.
+            out.push(e.clone())
+            continue
+        }
+        if d.is_empty() || !d.entries()[0].key.starts_with(r"$") {
+            out.push(e.clone())
+            continue
+        }
+        if d.get_view(r"$eq") is .Some(v) { out.push(bson.Entry { key: e.key.clone(), value: v.to_owned() }) }
+        if d.get_view(r"$in") is .Some(.Array(values)) && values.len() == 1 { out.push(bson.Entry { key: e.key.clone(), value: values[0].clone() }) }
+    }
+    out
+}
+
+priv fn first_part(path: str) -> str {
+    let dot = path.find(".") ?? return path.clone()
+    path[0..dot].clone()
+}
+
+/// Tells if `d` has the nested document that contains the last part of `path`.
+priv fn holds_parent(d: bson.Document, path: str) -> bool {
+    let dot = path.find(".") ?? return true
+    match d.get_view(path[0..dot]) {
+        .Some(.Document(inner)) => holds_parent(inner, path[dot + 1..path.len()]),
+        _ => false,
+    }
+}

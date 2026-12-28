@@ -36,6 +36,22 @@ pub struct InsertCommand {
     pub document: bson.Document,
 }
 
+/// An insert of many documents, in order.
+@derive(Eq, Show)
+pub struct InsertManyCommand {
+    pub collection: str,
+    /// One document or more.
+    pub documents: Vec<bson.Document>,
+}
+
+/// The result of an insert of many documents.
+pub struct InsertManyResult {
+    /// The number of stored documents, from the start of the list.
+    pub stored: u64,
+    /// Why it stopped before the end.
+    pub failure: Option<StoreError> = .None,
+}
+
 /// An update. `many` is false for one document.
 @derive(Eq, Show)
 pub struct UpdateCommand {
@@ -43,6 +59,20 @@ pub struct UpdateCommand {
     pub filter: bson.Document,
     pub update: bson.Document,
     pub many: bool,
+    /// Insert a document if none matches.
+    pub upsert: bool = false,
+}
+
+/// An update of one document that returns the document.
+@derive(Eq, Show)
+pub struct FindAndUpdateCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    /// Selects the document if more than one matches.
+    pub sort: bson.Document,
+    pub update: bson.Document,
+    /// Return the document as it is after the change, not before.
+    pub return_new: bool,
 }
 
 /// The result of an update.
@@ -52,6 +82,8 @@ pub struct UpdateCounts {
     pub matched: u64,
     /// Documents that changed. This is less than `matched` if some already had the new values.
     pub modified: u64,
+    /// Documents that an upsert inserted: 0 or 1. `matched` does not count them.
+    pub inserted: u64 = 0,
 }
 
 /// A delete. `many` is false for one document.
@@ -90,7 +122,10 @@ pub service Store {
     fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
     fn count(c: CountCommand) -> u64 fails { StoreError }
     fn insert(c: InsertCommand) fails { StoreError }
+    /// Fails only if it does not know that a document was stored. See [[InsertManyResult]].
+    fn insert_many(c: InsertManyCommand) -> InsertManyResult fails { StoreError }
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
+    fn find_and_update(c: FindAndUpdateCommand) -> Option<bson.Document> fails { StoreError }
     fn delete(c: DeleteCommand) -> u64 fails { StoreError }
     fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
     /// The definitions of the indexes. The list is empty if the collection does not exist.

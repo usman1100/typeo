@@ -139,3 +139,59 @@ test "a write is sent one time, and its error keeps its meaning" {
         assert typeo.RecorderControl.sent().len() == 2
     }
 }
+
+test "insert_many checks all documents before it sends one command" {
+    provide { typeo.Recorder } {
+        assert Part.insert_many([]).run()?.is_empty()
+        let wrong = try Part.insert_many([.{ sku: "B-10" }, .{ sku: "B-11", stock: -1 }]).run()
+        assert wrong == .Err(.Invalid { field: "1.stock", rule: "min 0" })
+        assert typeo.RecorderControl.sent().is_empty()
+
+        typeo.RecorderControl.reply(.Inserted)
+        let made = Part.insert_many([.{ sku: "B-10" }, .{ sku: "B-11", stock: 5 }]).run()?
+        assert made.len() == 2 && made[0].id != made[1].id && made[1].stock == 5 && made[1].tags == ["new"]
+        let documents = [bson.to_document(m)? for m in made]
+        assert typeo.RecorderControl.sent() == [.InsertMany(typeo.InsertManyCommand { collection: "parts", documents })]
+    }
+}
+
+test "insert_many tells how many documents are stored" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.InsertedSome { stored: 1, failure: .Duplicate { index: "sku_1" } })
+        typeo.RecorderControl.reply(.Failure(.OutcomeUnknown))
+        let two: Vec<Part.New> = [.{ sku: "B-10" }, .{ sku: "B-10" }]
+        assert (try Part.insert_many(two).run()) == .Err(.InsertStopped { stored: 1, cause: .Duplicate { index: "sku_1" } })
+        assert (try Part.insert_many(two).run()) == .Err(.OutcomeUnknown)
+    }
+}
+
+test "the recorder makes more than 255 different IDs" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Inserted)
+        let made = Part.insert_many([Part.New { sku: "B-10" } for _i in 0..300u64]).run()?
+        assert made[254].id.to_hex() == "0000000000000000000000ff"
+        assert made[299].id.to_hex() == "00000000000000000000012c"
+    }
+}
+
+test "find_and_update sends its sort and returns a document or none" {
+    provide { typeo.Recorder } {
+        let f = Part.fields()
+        let part = Part { id: typeo.Id.from_raw(bson.ObjectId.ZERO), sku: "B-10", note: .None }
+        typeo.RecorderControl.reply(.Documents([bson.to_document(part)?]))
+        typeo.RecorderControl.reply(.Documents([]))
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", bson.ObjectId.ZERO)]))
+        let next = Part.find_and_update(f.stock.gt(0)).sort(f.stock.desc()).sort(f.sku.asc()).set(.{ note: .Set("a") }).inc(f.stock, -1)
+        assert next.run()? == .Some(part)
+        assert next.run_before()? is .None
+        assert (try next.run()) is .Err(.BadDocument { path, .. }) && path == "sku"
+        let sent = typeo.RecorderControl.sent()
+        assert sent[0] is .FindAndUpdate(c) && c.return_new && c.sort.to_json() == r#"{"stock":-1,"sku":1}"#
+        assert sent[0] is .FindAndUpdate(c) && c.update.to_json() == r#"{"$set":{"note":"a"},"$inc":{"stock":-1}}"#
+        assert sent[1] is .FindAndUpdate(c) && !c.return_new
+
+        assert (try Part.find_and_update(typeo.every()).set(.{ stock: .Set(-1) }).run()) == .Err(.Invalid { field: "stock", rule: "min 0" })
+        assert (try Part.find_and_update(typeo.every()).run()) is .Err(.Invalid { .. })
+        assert typeo.RecorderControl.sent().len() == 3
+    }
+}

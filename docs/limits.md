@@ -3,15 +3,15 @@
 > **Use typeo with test data only.** Blood, the driver and typeo are before version 1.0, and Blood's TLS has no security
 > audit. MongoDB Atlas needs TLS.
 
-typeo 0.1 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
+typeo 0.2 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
 
-## Not in version 0.1
+## Not in version 0.2
 
 | Missing | Use this |
 |---|---|
 | References between collections | Store the ID, and do a second query |
-| Insert of many documents in one command | A loop, or `insert_many` of the driver |
-| Upsert, and an update that returns the document | The driver |
+| An upsert that returns the document, and a delete that returns it | `find_one_and_update` and `find_one_and_delete` of the driver |
+| Different writes in one command | `bulk_write` of the driver |
 | Reads of only some fields | `typeo.raw_aggregate` with `$project` |
 | Text search and patterns | `typeo.raw_filter` |
 | Indexes that delete old documents (TTL), partial indexes and text indexes | `create_index` of the driver |

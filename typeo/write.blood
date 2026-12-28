@@ -13,22 +13,64 @@ pub fn insert<M, N: bson.Encode>(new: N) -> Insert<M> from {} { Insert { draft: 
 
 /// Checks the rules, stores the document and returns it with its ID and its defaults.
 pub fn Insert.run<M: Model + bson.Encode + bson.Decode>(q: Insert<M>) -> M from {} needs { Store } fails { Error } {
-    let draft = match q.draft {
-        .Ok(d) => d.clone(),
-        .Err(e) => fail not_valid(e),
-    }
-    let whole = if draft.contains("_id") { draft } else { with_new_id(draft) }
-    // The read adds the defaults and checks the refined types.
-    let made = try { bson.from_document<M>(whole)? } catch { e => fail not_valid(e) }
-    let document = try { bson.to_document(made)? } catch { e => fail not_valid(e) }
-    check_rules(document, Model.rules<M>())?
+    let (made, document) = prepare<M>(q.draft)?
     try { Store.insert(InsertCommand { collection: Model.collection<M>(), document })? } catch { e => fail from_store(e) }
     made
 }
 
+/// New documents of model `M`.
+pub struct InsertMany<M> {
+    priv drafts: Vec<Result<bson.Document, bson.Error>>,
+}
+
+/// Starts an insert of many documents. `Item.insert_many(new)` calls this.
+pub fn insert_many<M, N: bson.Encode>(new: Vec<N>) -> InsertMany<M> from {} {
+    let drafts: Vec<Result<bson.Document, bson.Error>> = Vec.with_capacity(new.len())
+    for n in new { drafts.push(try bson.to_document(n)) }
+    InsertMany { drafts }
+}
+
+/// Checks the rules of all documents, stores the documents in order, and returns them with their IDs
+/// and their defaults. An empty list sends nothing.
+///
+/// If a value breaks a rule, typeo sends nothing. The field in [[Error.Invalid]] then starts with the
+/// position of the document, such as `2.stock` for the third one. If MongoDB refuses a document, it
+/// stops there, and the documents before it stay: see [[Error.InsertStopped]].
+pub fn InsertMany.run<M: Model + bson.Encode + bson.Decode>(q: InsertMany<M>) -> Vec<M> from {} needs { Store } fails { Error } {
+    if q.drafts.is_empty() { return [] }
+    let out: Vec<M> = Vec.with_capacity(q.drafts.len())
+    let documents: Vec<bson.Document> = Vec.with_capacity(q.drafts.len())
+    for i in 0..q.drafts.len() {
+        let (made, document) = try { prepare<M>(q.drafts[i])? } catch {
+            Error.Invalid { field, rule } => fail .Invalid { field: "$i.$field", rule: rule.clone() },
+            _ => ?,
+        }
+        out.push(made)
+        documents.push(document)
+    }
+    let c = InsertManyCommand { collection: Model.collection<M>(), documents }
+    let result = try { Store.insert_many(c)? } catch { e => fail from_store(e) }
+    if result.failure is .Some(e) { fail .InsertStopped { stored: result.stored, cause: from_store(e) } }
+    out
+}
+
+/// Adds the ID and the defaults, and checks the rules. Returns the value and its document.
+priv fn prepare<M: Model + bson.Encode + bson.Decode>(draft: Result<bson.Document, bson.Error>) -> (M, bson.Document) from {} needs { Store } fails { Error } {
+    let start = match draft {
+        .Ok(d) => d.clone(),
+        .Err(e) => fail not_valid(e),
+    }
+    let whole = if start.contains("_id") { start } else { with_id(start, bson.value(Store.new_id())) }
+    // The read adds the defaults and checks the refined types.
+    let made = try { bson.from_document<M>(whole)? } catch { e => fail not_valid(e) }
+    let document = try { bson.to_document(made)? } catch { e => fail not_valid(e) }
+    check_rules(document, Model.rules<M>())?
+    (made, document)
+}
+
 /// MongoDB stores `_id` first, so it goes first here too.
-priv fn with_new_id(d: bson.Document) -> bson.Document from {} needs { Store } {
-    let out = bson.doc().with("_id", Store.new_id())
+priv fn with_id(d: bson.Document, id: bson.Value) -> bson.Document from {} {
+    let out = bson.doc().with("_id", id)
     for e in d.entries() { out.push(e.key, e.value) }
     out
 }
@@ -99,13 +141,15 @@ pub struct Update<M, P> {
     priv pushes: bson.Document,
     priv pulls: bson.Document,
     priv adds: bson.Document,
+    /// The new document of an upsert.
+    priv draft: Option<Result<bson.Document, bson.Error>>,
     /// The first problem that a step found. `run` reports it.
     priv problem: Option<Error>,
 }
 
 /// Starts an update. `Item.update_one(filter)` and `Item.update_many(filter)` call this.
 pub fn update<M, P>(filter: Filter<M>, many: bool) -> Update<M, P> from {} {
-    Update { filter: filter.clone(), many, sets: bson.doc(), unsets: bson.doc(), incs: bson.doc(), pushes: bson.doc(), pulls: bson.doc(), adds: bson.doc(), problem: .None }
+    Update { filter: filter.clone(), many, sets: bson.doc(), unsets: bson.doc(), incs: bson.doc(), pushes: bson.doc(), pulls: bson.doc(), adds: bson.doc(), draft: .None, problem: .None }
 }
 
 priv fn Update.report<M, P>(mut u: Update<M, P>, field: str, rule: str) {
@@ -116,9 +160,7 @@ priv fn Update.report<M, P>(mut u: Update<M, P>, field: str, rule: str) {
 /// refuse it.
 priv fn Update.claim<M, P>(mut u: Update<M, P>, field: str) {
     let again = false
-    for d in [u.sets.clone(), u.unsets.clone(), u.incs.clone(), u.pushes.clone(), u.pulls.clone(), u.adds.clone()] {
-        for e in d.entries() { if overlap(e.key, field) { again = true } }
-    }
+    for path in changed_paths(u) { if overlap(path, field) { again = true } }
     if again { u.report(field, "one change for each field in an update") }
     if overlap("_id", field) { u.report(field, "the ID of a document cannot change") }
 }
@@ -176,7 +218,14 @@ pub fn Update.pull<M, P, E: bson.Encode>(move u: Update<M, P>, field: Field<M, V
 }
 
 /// Checks the rules and sends the update.
-pub fn Update.run<M: Model, P>(u: Update<M, P>) -> UpdateCounts needs { Store } fails { Error } {
+pub fn Update.run<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> UpdateCounts needs { Store } fails { Error } {
+    let update = u.operators()?
+    let c = UpdateCommand { collection: Model.collection<M>(), filter: u.filter.document(), update, many: u.many, upsert: u.draft is .Some(_) }
+    try { Store.update(c)? } catch { e => fail from_store(e) }
+}
+
+/// Checks the rules and gives the update as MongoDB gets it.
+priv fn Update.operators<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>) -> bson.Document from {} needs { Store } fails { Error } {
     if u.problem is .Some(e) { fail e.clone() }
     check_rules(u.sets, Model.rules<M>())?
     try { Model.check_refined<M>(.Document(u.sets.clone()))? } catch { e => fail not_valid(e) }
@@ -187,9 +236,85 @@ pub fn Update.run<M: Model, P>(u: Update<M, P>) -> UpdateCounts needs { Store } 
     if !u.pushes.is_empty() { change.insert(r"$push", u.pushes) }
     if !u.pulls.is_empty() { change.insert(r"$pull", u.pulls) }
     if !u.adds.is_empty() { change.insert(r"$addToSet", u.adds) }
+    if u.draft is .Some(draft) {
+        let rest = on_insert(u, draft)?
+        if !rest.is_empty() { change.insert(r"$setOnInsert", rest) }
+    }
     if change.is_empty() { fail .Invalid { field: "", rule: "one change or more in an update" } }
-    let c = UpdateCommand { collection: Model.collection<M>(), filter: u.filter.document(), update: change, many: u.many }
-    try { Store.update(c)? } catch { e => fail from_store(e) }
+    change
+}
+
+// Find and update
+
+/// A change to one document that also returns the document. MongoDB does both as one step.
+pub struct FindAndUpdate<M, P> {
+    priv update: Update<M, P>,
+    priv order: bson.Document,
+}
+
+/// Starts a change that returns the document. `Item.find_and_update(filter)` calls this.
+pub fn find_and_update<M, P>(filter: Filter<M>) -> FindAndUpdate<M, P> from {} {
+    FindAndUpdate { update: update(filter, false), order: bson.doc() }
+}
+
+/// Selects which document changes if more than one matches: the first one in this order. The next
+/// call applies to documents that are equal in this one.
+pub fn FindAndUpdate.sort<M, P>(move q: FindAndUpdate<M, P>, order: Order<M>) -> FindAndUpdate<M, P> {
+    q.order.insert(order.path, order.direction)
+    q
+}
+
+/// See [[Update.set]].
+pub fn FindAndUpdate.set<M, P: Patch>(move q: FindAndUpdate<M, P>, patch: P) -> FindAndUpdate<M, P> {
+    let FindAndUpdate { update, order } = move q
+    FindAndUpdate { update: update.set(patch), order }
+}
+
+/// See [[Update.inc]].
+pub fn FindAndUpdate.inc<M, P, V: bson.Encode + Number>(move q: FindAndUpdate<M, P>, field: Field<M, V>, by: V) -> FindAndUpdate<M, P> {
+    let FindAndUpdate { update, order } = move q
+    FindAndUpdate { update: update.inc(field, by), order }
+}
+
+/// See [[Update.push]].
+pub fn FindAndUpdate.push<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P> {
+    let FindAndUpdate { update, order } = move q
+    FindAndUpdate { update: update.push(field, item), order }
+}
+
+/// See [[Update.add_to_set]].
+pub fn FindAndUpdate.add_to_set<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P> {
+    let FindAndUpdate { update, order } = move q
+    FindAndUpdate { update: update.add_to_set(field, item), order }
+}
+
+/// See [[Update.pull]].
+pub fn FindAndUpdate.pull<M, P, E: bson.Encode>(move q: FindAndUpdate<M, P>, field: Field<M, Vec<E>>, item: E) -> FindAndUpdate<M, P> {
+    let FindAndUpdate { update, order } = move q
+    FindAndUpdate { update: update.pull(field, item), order }
+}
+
+/// Checks the rules, changes the document and returns it as it is after the change. The result is
+/// `.None` if no document matches.
+///
+/// If it fails with [[Error.BadDocument]], the change is stored, but the document does not fit the struct.
+pub fn FindAndUpdate.run<M: Model + bson.Encode + bson.Decode, P>(q: FindAndUpdate<M, P>) -> Option<M> from {} needs { Store } fails { Error } { q.send(true)? }
+
+/// As [[FindAndUpdate.run]], but it returns the document as it was before the change.
+pub fn FindAndUpdate.run_before<M: Model + bson.Encode + bson.Decode, P>(q: FindAndUpdate<M, P>) -> Option<M> from {} needs { Store } fails { Error } { q.send(false)? }
+
+priv fn FindAndUpdate.send<M: Model + bson.Encode + bson.Decode, P>(q: FindAndUpdate<M, P>, return_new: bool) -> Option<M> from {} needs { Store } fails { Error } {
+    let c = FindAndUpdateCommand {
+        collection: Model.collection<M>(),
+        filter: q.update.filter.document(),
+        sort: q.order.clone(),
+        update: q.update.operators()?,
+        return_new,
+    }
+    match (try { Store.find_and_update(c)? } catch { e => fail from_store(e) }) {
+        .Some(d) => .Some(read_document<M>(d)?),
+        .None => .None,
+    }
 }
 
 // Delete
