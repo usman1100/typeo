@@ -1,11 +1,11 @@
 # Limits
 
-> **Use typeo with test data only.** Blood, the driver and typeo are before version 1.0, and Blood's TLS has no security
+> **Use typeo with test data only.** Blood and the driver are before version 1.0, and Blood's TLS has no security
 > audit. MongoDB Atlas needs TLS.
 
-typeo 0.9 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
+typeo 1.0 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
 
-## Not in version 0.9
+## Not in version 1.0
 
 | Missing | Use this |
 |---|---|

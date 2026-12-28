@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0 (2026-12-28)
+
+The names and the behavior of typeo are now stable. See [Upgrade](docs/upgrade.md) for the exact promise. The code is the same as in 0.9.
+
+- New tests compare typeo with the same work in memory: random filters, sorts, pages, totals, groups, updates and upserts, on MongoDB 7
+  and 8. A longer run with 10,000 random conditions found no difference.
+
+Version 1.0 is not a promise about Blood and the driver. They are before version 1.0, and Blood's TLS has no security audit. So use typeo with
+test data only.
+
 ## 0.9.0 (2026-12-28)
 
 This is the last version before 1.0. From now on, a new version does not break your program. See [Upgrade](docs/upgrade.md) for the exact

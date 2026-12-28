@@ -1,0 +1,244 @@
+/// Compares typeo with the same calculation in memory, on random data and a real server.
+///
+/// The numbers come from a seed, so each run is the same. The error of a difference has the seed.
+namespace typeo.mongo.live
+
+@derive(typeo.Nested, Eq, Show)
+struct Spot { shelf: i32, label: Option<str> }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "things")
+struct Thing {
+    @typeo.Model(id)
+    id: i64,
+    name: str,
+    size: i64,
+    ratio: f64 = 0.5,
+    note: Option<str>,
+    limit: Option<i32>,
+    on: bool = false,
+    tags: Vec<str> = [],
+    spot: Spot,
+    spots: Vec<Spot> = [],
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct ByOn { on: bool, sum: i64, n: u64, least: Option<i64>, most: Option<i64>, mean: Option<f64> }
+
+@derive(Copy)
+struct Dice { state: u64 }
+
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.state = d.state ^ (d.state << 13)
+    d.state = d.state ^ (d.state >> 7)
+    d.state = d.state ^ (d.state << 17)
+    d.state % n
+}
+
+priv fn word(mut d: Dice) -> str {
+    let words = ["", "a", "A", "ab", "żó", r"$x", "a.b", "a*", "\\", "é", "Z", "b c", "null", "0"]
+    words[d.roll(words.len())].clone()
+}
+
+priv fn spot(mut d: Dice) -> Spot { Spot { shelf: d.roll(4).to_i32() - 1, label: if d.roll(2) == 0 { .None } else { .Some(word(mut d)) } } }
+
+priv fn thing(mut d: Dice, id: i64) -> Thing {
+    let sizes = [0i64, 1, -1, 5, 5, 7, 2147483648, -9000000000, 100]
+    Thing {
+        id, name: word(mut d), size: sizes[d.roll(9)], ratio: d.roll(5).to_f64() / 2.0 - 1.0,
+        note: if d.roll(3) == 0 { .None } else { .Some(word(mut d)) },
+        limit: if d.roll(3) == 0 { .None } else { .Some(d.roll(5).to_i32()) },
+        on: d.roll(2) == 0, tags: [ word(mut d) for _i in 0..d.roll(4) ], spot: spot(mut d), spots: [ spot(mut d) for _i in 0..d.roll(3) ],
+    }
+}
+
+/// A random condition for the server, and its result for each document in memory.
+priv fn condition(mut d: Dice, all: Vec<Thing>, depth: u64) -> (typeo.Filter<Thing>, Vec<bool>) {
+    let (f, s) = (Thing.fields(), Spot.fields())
+    let kind = if depth == 0 { d.roll(17) } else { d.roll(20) }
+    let w = word(mut d)
+    let n = [0i64, 1, 5, -1, 2147483648][d.roll(5)]
+    let k = d.roll(4).to_i32() - 1
+    match kind {
+        0 => (f.name.eq(w), [ t.name == w for t in all ]),
+        1 => (f.name.ne(w), [ t.name != w for t in all ]),
+        2 => (f.size.lt(n), [ t.size < n for t in all ]),
+        3 => (f.size.gte(n), [ t.size >= n for t in all ]),
+        4 => (f.name.starts_with(w), [ t.name.starts_with(w) for t in all ]),
+        5 => (f.name.contains(w), [ t.name.contains(w) for t in all ]),
+        6 => (f.note.is_missing(), [ t.note.is_none() for t in all ]),
+        7 => (f.note.eq(w), [ t.note == .Some(w.clone()) for t in all ]),
+        8 => (f.note.ne(w), [ t.note != .Some(w.clone()) for t in all ]),
+        9 => (f.limit.lte(k), [ (if t.limit is .Some(x) { x <= k } else { false }) for t in all ]),
+        10 => (f.on.eq(true), [ t.on for t in all ]),
+        11 => (f.tags.has(w), [ t.tags.contains(w) for t in all ]),
+        12 => (f.spot.at(s.shelf).gt(k), [ t.spot.shelf > k for t in all ]),
+        13 => (f.spot.at(s.label).eq(w), [ t.spot.label == .Some(w.clone()) for t in all ]),
+        14 => (f.spots.any(s.shelf.eq(k).and(s.label.eq(w))), [ has_spot(t, k, w) for t in all ]),
+        15 => (f.name.one_of([w.clone(), "a"]), [ t.name == w || t.name == "a" for t in all ]),
+        16 => (f.ratio.gt(n.to_f64() / 2.0), [ t.ratio > n.to_f64() / 2.0 for t in all ]),
+        17 => {
+            let ((a, x), (b, y)) = (condition(mut d, all, depth - 1), condition(mut d, all, depth - 1))
+            (a.and(b), [ x[i] && y[i] for i in 0..all.len() ])
+        },
+        18 => {
+            let ((a, x), (b, y)) = (condition(mut d, all, depth - 1), condition(mut d, all, depth - 1))
+            (a.or(b), [ x[i] || y[i] for i in 0..all.len() ])
+        },
+        _ => {
+            let (a, x) = condition(mut d, all, depth - 1)
+            (a.not(), [ !v for v in x ])
+        },
+    }
+}
+
+priv fn has_spot(t: Thing, shelf: i32, label: str) -> bool {
+    for s in t.spots { if s.shelf == shelf && s.label == .Some(label.clone()) { return true } }
+    false
+}
+
+/// Stops the test: typeo and the memory have a different result.
+priv fn differ(what: str, seed: u64, f: typeo.Filter<Thing>) fails { typeo.Error } { fault("$what ${f.document().to_json()}", seed)? }
+
+/// Reads, totals, groups and one update, for random conditions.
+priv fn round(seed: u64) needs { typeo.Store } fails { typeo.Error } {
+    let d = Dice { state: seed * 7919 + 1 }
+    let all = [ thing(mut d, i.to_i64()) for i in 0..60u64 ]
+    let f = Thing.fields()
+    let t = ByOn.fields()
+    Thing.delete_many(typeo.every()).run()?
+    let made = Thing.insert_many([ Thing.New {
+        id: x.id, name: x.name.clone(), size: x.size, ratio: x.ratio, note: x.note.clone(), limit: x.limit, on: x.on,
+        tags: .Some(x.tags.clone()), spot: x.spot.clone(), spots: .Some(x.spots.clone()),
+    } for x in all ]).run()?
+    if made != all { differ("insert_many", seed, typeo.every())? }
+    for _q in 0..25 {
+        let (filter, keep) = condition(mut d, all, 3)
+        let expected = [ all[i].clone() for i in 0..all.len() if keep[i] ]
+        let q = Thing.find(filter)
+        if q.sort(f.id.asc()).all()? != expected { differ("all", seed, filter)? }
+        if Thing.find(filter).count()? != expected.len() { differ("count", seed, filter)? }
+        // The order of MongoDB for a text is the order of its bytes, as in Blood.
+        let sorted = expected.clone()
+        sorted.sort_by() { a, b => if a.size != b.size { b.size.cmp(a.size) } else { a.id.cmp(b.id) } }
+        let (skip, take) = (d.roll(5), d.roll(9))
+        let page = Thing.find(filter).sort(f.size.desc()).sort(f.id.asc()).skip(skip).limit(take).all()?
+        let want = [ sorted[i].clone() for i in 0..sorted.len() if i >= skip && i < skip + take ]
+        if page != want { differ("page", seed, filter)? }
+        let seen: Vec<Thing> = []
+        Thing.find(filter).sort(f.size.desc()).each() { x => seen.push(x.clone()) }?
+        if seen != sorted { differ("each", seed, filter)? }
+        let total: i64 = 0
+        for x in expected { total += x.size }
+        if Thing.find(filter).sum(f.size)? != total { differ("sum", seed, filter)? }
+        let groups = Thing.find(filter).group([t.on.key(f.on), t.sum.sum(f.size), t.n.count(), t.least.smallest(f.size), t.most.largest(f.size), t.mean.average(f.size)]).sort(t.on.asc()).all()?
+        for on in [false, true] {
+            let part = [ x.size for x in expected if x.on == on ]
+            let row: Option<ByOn> = .None
+            for g in groups { if g.on == on { row = .Some(g.clone()) } }
+            let good = match row {
+                .None => part.is_empty(),
+                .Some(g) => {
+                    let (sum, least, most): (i64, i64, i64) = (0, std.i64.MAX, std.i64.MIN)
+                    for x in part { sum += x; least = std.num.min(least, x); most = std.num.max(most, x) }
+                    g.n == part.len() && g.sum == sum && g.least == .Some(least) && g.most == .Some(most)
+                },
+            }
+            if !good { differ("group", seed, filter)? }
+        }
+    }
+    // Updates of a random selection.
+    let (filter, keep) = condition(mut d, all, 2)
+    let after = [ all[i].clone() for i in 0..all.len() ]
+    let n: u64 = 0
+    for i in 0..after.len() {
+        if !keep[i] { continue }
+        n += 1
+        after[i].size += 3
+        after[i].note = .None
+        after[i].tags.push("new")
+        after[i].spot.shelf += 1
+    }
+    let r = Thing.update_many(filter).inc(f.size, 3).set(.{ note: .Clear }).push(f.tags, "new").inc(f.spot.at(Spot.fields().shelf), 1).run()?
+    if r.matched != n { differ("matched", seed, filter)? }
+    if Thing.find(typeo.every()).sort(f.id.asc()).all()? != after { differ("update", seed, filter)? }
+}
+
+priv fn new_of(x: Thing) -> Thing.New {
+    .{ id: x.id, name: x.name.clone(), size: x.size, ratio: x.ratio, note: x.note.clone(), limit: x.limit, on: x.on,
+        tags: .Some(x.tags.clone()), spot: x.spot.clone(), spots: .Some(x.spots.clone()) }
+}
+
+priv fn fault(what: str, seed: u64) fails { typeo.Error } { fail .Store { message: "different: $what, seed $seed" } }
+
+/// Pages of `each`, with equal and missing values in the sort.
+priv fn pages(seed: u64) needs { typeo.Store } fails { typeo.Error } {
+    let d = Dice { state: seed * 104729 + 3 }
+    let (f, s) = (Thing.fields(), Spot.fields())
+    Thing.delete_many(typeo.every()).run()?
+    Thing.insert_many([ new_of(thing(mut d, i.to_i64())) for i in 0..2300u64 ]).run()?
+    let orders = [f.note.asc(), f.note.desc(), f.limit.asc(), f.limit.desc(), f.name.desc(), f.on.asc(), f.ratio.desc(), f.spot.at(s.label).asc(), f.spot.at(s.label).desc(), f.id.desc()]
+    for _i in 0..5 {
+        let (a, b) = (orders[d.roll(orders.len())].clone(), orders[d.roll(orders.len())].clone())
+        let q = Thing.find(f.size.gte(-1)).sort(a).sort(b)
+        let seen: Vec<i64> = []
+        q.each() { x => seen.push(x.id) }?
+        let ordered = if a == orders[9] || b == orders[9] { q } else { q.sort(f.id.asc()) }
+        let want = [ x.id for x in ordered.limit(5000).all()? ]
+        if seen != want { fault("pages $a $b: ${seen.len()} ${want.len()}", seed)? }
+    }
+}
+
+/// Upserts of 12 IDs, so most of them find a document.
+priv fn upserts(seed: u64) needs { typeo.Store } fails { typeo.Error } {
+    let d = Dice { state: seed * 15485863 + 5 }
+    let f = Thing.fields()
+    Thing.delete_many(typeo.every()).run()?
+    let all: Vec<Thing> = []
+    for _i in 0..60 {
+        let x = thing(mut d, d.roll(12).to_i64())
+        x.size = 0
+        x.tags = []
+        let by = d.roll(9).to_i64()
+        let w = word(mut d)
+        let place: Option<u64> = for i in 0..all.len() { if all[i].id == x.id { break .Some(i) } } else { .None }
+        let result = if place is .Some(i) { all[i].clone() } else { x.clone() }
+        result.size += by
+        result.name = w.clone()
+        let once = d.roll(2) == 0
+        if once { if !result.tags.contains(w) { result.tags.push(w.clone()) } } else { result.tags.push(w.clone()) }
+        let u = Thing.upsert_one(f.id.eq(x.id), new_of(x)).inc(f.size, by).set(.{ name: .Set(w.clone()) })
+        let got = (if once { u.add_to_set(f.tags, w) } else { u.push(f.tags, w) }).run_and_get()?
+        if got != result { fault("upsert\n$got\n$result", seed)? }
+        if place is .Some(i) { all[i] = result.clone() } else { all.push(result.clone()) }
+    }
+    all.sort_by() { a, b => a.id.cmp(b.id) }
+    if Thing.find(typeo.every()).sort(f.id.asc()).all()? != all { fault("after the upserts", seed)? }
+}
+
+@tag("live")
+test "live: random reads, totals and updates agree with the same work in memory" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_random")?
+        defer client.close()
+        provide { typeo.mongo.Live(client.database("typeo_random")) } { for seed in 1..15u64 { round(seed)? } }
+    }
+}
+
+@tag("live")
+test "live: random upserts agree with the same work in memory" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_random_upserts")?
+        defer client.close()
+        provide { typeo.mongo.Live(client.database("typeo_random_upserts")) } { for seed in 1..15u64 { upserts(seed)? } }
+    }
+}
+
+@tag("live")
+test "live: random pages of each agree with one read" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_random_pages")?
+        defer client.close()
+        provide { typeo.mongo.Live(client.database("typeo_random_pages")) } { for seed in 1..6u64 { pages(seed)? } }
+    }
+}

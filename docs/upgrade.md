@@ -21,6 +21,10 @@ These are not in the promise:
 **Blood and the driver are before version 1.0, and can change.** typeo is made for one version of Blood. If a new Blood breaks
 programs, a new version of typeo supports it, and your own code can need changes too.
 
+## From 0.9 to 1.0
+
+No change.
+
 ## From 0.7 to 0.9
 
 - `typeo.Id.from_raw(x)` is now `typeo.Id.of(x)`, as `typeo.Key.of(x)`.
