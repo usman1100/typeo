@@ -1,0 +1,17 @@
+/// A document ID that remembers which model it belongs to.
+namespace probe
+
+@derive(Copy, Eq, Show)
+pub struct Id<M> {
+    pub raw: bson.ObjectId,
+}
+
+pub fn Id.of<M>(raw: bson.ObjectId) -> Id<M> { Id { raw } }
+
+impl<M> bson.Encode for Id<M> {
+    fn to_bson(x: Self) -> bson.Value { .ObjectId(x.raw) }
+}
+
+impl<M> bson.Decode for Id<M> {
+    fn from_bson(v: bson.Value) -> Id<M> fails { bson.Error } { Id { raw: bson.Decode.from_bson<bson.ObjectId>(v)? } }
+}

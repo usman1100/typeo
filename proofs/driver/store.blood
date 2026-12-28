@@ -1,0 +1,102 @@
+/// The planned `typeo.Store` service, and a layer that serves it with mongo.blood.
+namespace proof_driver
+
+pub enum StoreError {
+    Duplicate { message: str },
+    OutcomeUnknown,
+    Other { message: str },
+}
+
+pub struct FindCommand {
+    pub collection: str,
+    pub filter: bson.Document,
+    pub sort: bson.Document = bson.Document.new(),
+    pub skip: u64 = 0,
+    pub limit: u64 = 0,
+}
+
+pub struct CountCommand { pub collection: str, pub filter: bson.Document }
+pub struct InsertCommand { pub collection: str, pub documents: Vec<bson.Document> }
+pub struct UpdateCommand { pub collection: str, pub filter: bson.Document, pub update: bson.Document, pub many: bool = false }
+@derive(Copy)
+pub struct UpdateCounts { pub matched: u64, pub modified: u64 }
+pub struct DeleteCommand { pub collection: str, pub filter: bson.Document, pub many: bool = false }
+pub struct AggregateCommand { pub collection: str, pub pipeline: Vec<bson.Document> }
+pub struct IndexCommand { pub collection: str, pub keys: bson.Document, pub name: str = "", pub unique: bool = false }
+
+pub service Store {
+    fn new_id() -> bson.ObjectId
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError }
+    fn count(c: CountCommand) -> u64 fails { StoreError }
+    fn insert(c: InsertCommand) fails { StoreError }
+    fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
+    fn delete(c: DeleteCommand) -> u64 fails { StoreError }
+    fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { StoreError }
+    fn create_index(c: IndexCommand) fails { StoreError }
+}
+
+priv fn store_error(e: mongo.Error) -> StoreError {
+    if e.is_duplicate_key() { return .Duplicate { message: "$e" } }
+    if e.is_outcome_unknown() { return .OutcomeUnknown }
+    .Other { message: "$e" }
+}
+
+priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Random } fails { StoreError } {
+    let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Other { message: "no randomness for new IDs: $e" } }
+    let process = [seed[0], seed[1], seed[2], seed[3], seed[4]]
+    std.sync.Mutex.new(bson.ObjectIdGenerator.new(process, std.bytes.load_u32_le(seed, 4)))
+}
+
+/// Serves every operation from one database handle. The driver returns the same handle type from a
+/// client and from a session, so this layer also runs inside a transaction.
+pub layer Store.Live(db: view mongo.Database): Store needs { mongo.Io } fails { StoreError } {
+    let ids: std.sync.Mutex<bson.ObjectIdGenerator> = new_ids()?
+
+    fn new_id() -> bson.ObjectId {
+        let seconds = std.num.clamp(std.sys.Clock.wall().ns / 1_000_000_000, 0, std.u32.MAX.to_i64()).to_u32()
+        ids.with { mut g => g.next(seconds) }
+    }
+
+    fn find(c: FindCommand) -> Vec<bson.Document> fails { StoreError } {
+        let options = mongo.FindOptions { sort: c.sort.clone(), skip: c.skip, limit: c.limit }
+        // The cursor borrows the collection, so the collection needs a name of its own.
+        let items = db.collection(c.collection)
+        try { items.find(c.filter, options)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+    }
+
+    fn count(c: CountCommand) -> u64 fails { StoreError } {
+        try { db.collection(c.collection).count_documents(c.filter)? } catch { e => fail store_error(e) }
+    }
+
+    fn insert(c: InsertCommand) fails { StoreError } {
+        try { let _ = db.collection(c.collection).insert_many(c.documents)? } catch { e => fail store_error(e) }
+    }
+
+    fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError } {
+        let items = db.collection(c.collection)
+        let r = try {
+            if c.many { items.update_many(c.filter, c.update)? } else { items.update_one(c.filter, c.update)? }
+        } catch { e => fail store_error(e) }
+        UpdateCounts { matched: r.matched, modified: r.modified }
+    }
+
+    fn delete(c: DeleteCommand) -> u64 fails { StoreError } {
+        let items = db.collection(c.collection)
+        try { if c.many { items.delete_many(c.filter)? } else { items.delete_one(c.filter)? } } catch { e => fail store_error(e) }
+    }
+
+    fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError } {
+        let items = db.collection(c.collection)
+        try { items.aggregate(c.pipeline)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+    }
+
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { StoreError } {
+        try { db.collection(collection).list_indexes()? } catch { e => fail store_error(e) }
+    }
+
+    fn create_index(c: IndexCommand) fails { StoreError } {
+        let options = mongo.IndexOptions { name: c.name.clone(), unique: c.unique }
+        try { let _ = db.collection(c.collection).create_index(c.keys, options)? } catch { e => fail store_error(e) }
+    }
+}
