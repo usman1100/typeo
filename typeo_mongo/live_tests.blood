@@ -176,6 +176,36 @@ test "live: an aborted transaction leaves no document" {
     }
 }
 
+@tag("live")
+test "live: a transaction that MongoDB stopped can start again" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_conflict")?
+        defer client.close()
+        let outside = client.database("typeo_conflict")
+        let f = Item.fields()
+        provide { typeo.mongo.Live(outside) } { Item.insert(.{ sku: "B-10" }).run()? }
+        let first = client.start_session()?
+        defer first.close()
+        let second = client.start_session()?
+        defer second.close()
+        let one = first.database("typeo_conflict")
+        let two = second.database("typeo_conflict")
+        first.begin()?
+        provide { typeo.mongo.Live(one) } { Item.update_one(f.sku.eq("B-10")).inc(f.stock, 1).run()? }
+        second.begin()?
+        provide { typeo.mongo.Live(two) } {
+            let stopped = try Item.update_one(f.sku.eq("B-10")).inc(f.stock, 1).run()
+            assert stopped is .Err(.Store { code: .Some(112), restart_transaction: true, .. })
+        }
+        second.abort()
+        first.commit()?
+        second.begin()?
+        provide { typeo.mongo.Live(two) } { Item.update_one(f.sku.eq("B-10")).inc(f.stock, 1).run()? }
+        second.commit()?
+        provide { typeo.mongo.Live(outside) } { assert Item.find(f.stock.eq(2)).count()? == 1 }
+    }
+}
+
 @derive(typeo.Nested, Eq, Show)
 struct Address {
     city: str,

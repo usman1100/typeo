@@ -950,7 +950,13 @@ pub enum Error {
     /// before you try again: a second `.inc()` could change it two times.
     OutcomeUnknown,
     /// The driver reported a different error.
-    Store { message: str },
+    Store {
+        message: str,
+        /// The error code of MongoDB, if the server gave one.
+        code: Option<i32> = .None,
+        /// True if MongoDB stopped the transaction and stored nothing. Start it again from `begin`.
+        restart_transaction: bool = false,
+    },
 }
 ```
 
@@ -1062,7 +1068,8 @@ pub enum StoreError {
     Duplicate { index: str },
     /// The write possibly happened.
     OutcomeUnknown,
-    Failed { message: str },
+    /// The fields are the same as in [[Error.Store]].
+    Failed { message: str, code: Option<i32> = .None, restart_transaction: bool = false },
 }
 ```
 
@@ -1206,3 +1213,6 @@ pub service Store {
 ```
 
 Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
+
+Use `typeo.mongo.Live` or [`Recorder`](#recorder). You can write your own layer, but a version before 1.0 can
+add operations and command fields, and your layer then does not compile until you add them.

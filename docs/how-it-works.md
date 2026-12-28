@@ -16,6 +16,7 @@ Item.find(..).all()  ->  FindCommand  ->  typeo.Store  ->  typeo.mongo.Live  -> 
 ```
 
 You can write your own layer for `typeo.Store`, for example one that records the time of each command.
+A version before 1.0 can add operations to `typeo.Store`, and you must then add them to your layer.
 
 ## The generated code
 

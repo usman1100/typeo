@@ -38,7 +38,16 @@ test "each command goes to the driver" {
 
 test "a lost connection is an unknown outcome only after the send" {
     assert store_error(.Network { address: "a", reason: "closed", sent: true }) is .OutcomeUnknown
-    assert store_error(.Network { address: "a", reason: "refused", sent: false }) is .Failed { .. }
+    assert store_error(.Network { address: "a", reason: "refused", sent: false }) is .Failed { restart_transaction: false, .. }
+}
+
+test "a stopped transaction can start again, also if the server was interrupted" {
+    for code in [112i32, 91] {
+        let e = mongo.Error.Server(mongo.ServerError { code, name: "", message: "stopped", labels: ["TransientTransactionError"] })
+        assert store_error(e) is .Failed { code: .Some(c), restart_transaction: true, .. } && c == code
+    }
+    let refused = mongo.Error.Server(mongo.ServerError { code: 13, name: "Unauthorized", message: "no" })
+    assert store_error(refused) is .Failed { code: .Some(13), restart_transaction: false, .. }
 }
 
 test "a duplicate key names its index" {

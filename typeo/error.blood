@@ -16,14 +16,20 @@ pub enum Error {
     /// before you try again: a second `.inc()` could change it two times.
     OutcomeUnknown,
     /// The driver reported a different error.
-    Store { message: str },
+    Store {
+        message: str,
+        /// The error code of MongoDB, if the server gave one.
+        code: Option<i32> = .None,
+        /// True if MongoDB stopped the transaction and stored nothing. Start it again from `begin`.
+        restart_transaction: bool = false,
+    },
 }
 
 priv fn from_store(e: StoreError) -> Error {
     match e {
         .Duplicate { index } => .Duplicate { index: index.clone() },
         .OutcomeUnknown => .OutcomeUnknown,
-        .Failed { message } => .Store { message: message.clone() },
+        .Failed { message, code, restart_transaction } => .Store { message: message.clone(), code, restart_transaction },
     }
 }
 

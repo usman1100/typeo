@@ -9,7 +9,7 @@ All queries fail with `typeo.Error`.
 | `BadDocument { id, path, problem }` | A stored document does not fit the struct | [Repair the document](change-a-model.md#find-bad-documents) |
 | `TooMany { limit }` | `.all()` has no limit, and more than 1,000 documents match | Add `.limit(n)` |
 | `OutcomeUnknown` | The connection stopped after the send | Read before you write again |
-| `Store { message }` | A different error of the driver or the server | Record it, and stop |
+| `Store { message, code, restart_transaction }` | A different error of the driver or the server | If `restart_transaction` is true, [start the transaction again](transactions.md#if-two-transactions-change-the-same-document). If not, record it, and stop |
 
 Handle the errors that a user can cause, and let the others continue:
 
@@ -53,6 +53,14 @@ You can send this again for the same sale: the second one selects no document.
 
 An insert is simpler. Give the ID yourself, and send the same insert again. If the first one succeeded, you get
 `Duplicate { index: "_id_" }`.
+
+## Store
+
+`code` is the [error code of MongoDB](https://www.mongodb.com/docs/manual/reference/error-codes/), such as `.Some(13)` if the
+user has no permission. It is `.None` if the server gave no code, for example because there is no connection. Do not compare
+the text of `message`: it can change.
+
+`restart_transaction` is true only in a transaction that MongoDB stopped. Nothing was stored.
 
 ## Errors outside a query
 
