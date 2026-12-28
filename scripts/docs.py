@@ -10,6 +10,7 @@
   so this also checks that a user can install typeo.
 - A block with `error="text"` must stop the build with this text. A `text error` block shows the error of the block
   before it, on more than one line if necessary.
+- `docs/images/build-error.svg` shows the code and the error of one of these blocks.
 - A `part` block repeats lines of the program on the same page.
 """
 import json
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from xml.etree import ElementTree
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -138,6 +140,14 @@ def snippets(blocks):
         print(f"ok: {count} blocks compile, or stop the build as the page says; {run.stdout.strip().splitlines()[-1]}")
 
 
+def picture(blocks):
+    """The picture in the README has no compiler behind it, so it must repeat a block that has one."""
+    texts = ElementTree.parse(ROOT / "docs/images/build-error.svg").iter("{http://www.w3.org/2000/svg}text")
+    shown = " ".join("".join(t.itertext()) for t in texts)
+    if not any(i.startswith("error=") and text.strip() in shown and i[7:-1] in shown for _, _, i, text in blocks):
+        fail("build-error.svg: no page has this code with this error")
+
+
 def slug(heading):
     return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
 
@@ -174,6 +184,7 @@ for page in PAGES:
         elif m.group(1) == "blood" or m.group(2) == "file=output":
             blocks.append((page, text[: m.start()].count("\n") + 1, m.group(2), m.group(3)))
 links()
+picture(blocks)
 temporary = tempfile.TemporaryDirectory()
 REPOSITORY = Path(temporary.name).resolve()
 TAG = make_repository(REPOSITORY)

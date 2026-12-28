@@ -1,24 +1,23 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-    <img src="docs/images/logo-light.svg" alt="typeo" width="200">
-  </picture>
-</h1>
+<div align="center">
 
-[![ci](https://github.com/usman1100/typeo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/usman1100/typeo/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/usman1100/typeo)](https://github.com/usman1100/typeo/releases)
-[![license](https://img.shields.io/github/license/usman1100/typeo)](LICENSE)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo-light.svg" alt="typeo" width="220">
+</picture>
 
 **A MongoDB library for [Blood](https://github.com/anomalyco/blood) that finds your mistakes when you build, not when a user clicks.**
 
-```blood
-Item.find(f.stok.lt(5))
-```
+[![ci](https://github.com/usman1100/typeo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/usman1100/typeo/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/usman1100/typeo?color=f0564a)](https://github.com/usman1100/typeo/releases)
+[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b3262e)](https://github.com/anomalyco/blood)
+[![MongoDB 7 and 8](https://img.shields.io/badge/MongoDB-7%20%7C%208-00684a)](docs/limits.md)
+[![license](https://img.shields.io/github/license/usman1100/typeo)](LICENSE)
 
-```text error
-no `stok` field on shop.Item.Fields:
-did you mean `stock`?
-```
+[Start](#start) · [Tutorial](docs/tutorial.md) · [Guides](#documentation) · [Reference](docs/reference.md) · [Coming from Mongoose](docs/mongoose.md)
+
+<img src="docs/images/build-error.svg" width="440" alt="Item.find(f.stok.lt(5)) stops the build: no `stok` field on shop.Item.Fields: did you mean `stock`?">
+
+</div>
 
 The same is true for a wrong type, an ID of a different model, and an update without a filter.
 [More than 70 small programs](build_errors/cases) check these errors.

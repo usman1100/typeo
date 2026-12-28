@@ -1,0 +1,23 @@
+name: Something is missing
+description: You want to do something that typeo cannot do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Look at [the limits](https://github.com/usman1100/typeo/blob/main/docs/limits.md) first. They show another way for most things.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+      description: Describe the work, not only the function that you want.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+  - type: textarea
+    id: code
+    attributes:
+      label: How could the code look?
+      render: text
