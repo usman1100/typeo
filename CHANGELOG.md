@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released)
+## 0.2.0 (2026-12-28)
 
 - `Item.insert_many`: typeo checks all documents before it sends them. If MongoDB stops, `typeo.Error.InsertStopped` tells how
   many are stored.
