@@ -1,8 +1,0 @@
-/// Milestone 0: the smallest library that can answer the design's open questions.
-Package {
-    name: "probe"
-    caps: []
-    deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.3" } }
-    ]
-}
