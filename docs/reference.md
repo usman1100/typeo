@@ -16,7 +16,7 @@ Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](READM
 - **Indexes:** [`Spec`](#spec), [`IndexDefinition`](#indexdefinition), [`index`](#index-fn), [`unique_index`](#unique-index-fn), [`partial_index`](#partial-index-fn), [`partial_unique_index`](#partial-unique-index-fn), [`Text`](#text), [`Weight`](#weight), [`Field.weight`](#field-weight), [`text_index`](#text-index-fn), [`Date`](#date), [`expiring_index`](#expiring-index-fn), [`IndexName`](#indexname), [`SyncReport`](#syncreport), [`sync_indexes`](#sync-indexes-fn)
 - **Raw BSON:** [`RawAggregate`](#rawaggregate), [`raw_aggregate`](#raw-aggregate-fn), [`RawAggregate.all`](#rawaggregate-all)
 - **Errors:** [`Error`](#error)
-- **The live layer:** [`Live`](#live)
+- **The live layer:** [`Live`](#live), [`transaction`](#transaction-fn)
 - **The recorder:** [`Command`](#command), [`Reply`](#reply), [`RecorderControl`](#recordercontrol), [`Recorder`](#recorder)
 - **The store:** [`StoreError`](#storeerror), [`FindCommand`](#findcommand), [`CountCommand`](#countcommand), [`InsertCommand`](#insertcommand), [`InsertManyCommand`](#insertmanycommand), [`InsertManyResult`](#insertmanyresult), [`UpdateCommand`](#updatecommand), [`FindAndUpdateCommand`](#findandupdatecommand), [`FindAndDeleteCommand`](#findanddeletecommand), [`UpdateCounts`](#updatecounts), [`DeleteCommand`](#deletecommand), [`AggregateCommand`](#aggregatecommand), [`IndexCommand`](#indexcommand), [`Store`](#store)
 
@@ -46,9 +46,9 @@ pub struct ModelAttrs {
     pub min: i64 = 0,
     /// On a number: the largest value that a write accepts.
     pub max: i64 = 0,
-    /// On text: the fewest characters that a write accepts.
+    /// On text or a list: the fewest characters or values that a write accepts.
     pub min_len: i64 = 0,
-    /// On text: the most characters that a write accepts.
+    /// On text or a list: the most characters or values that a write accepts.
     pub max_len: i64 = 0,
 }
 ```
@@ -1526,9 +1526,9 @@ pub enum Limit {
     Min(i64),
     /// The largest number.
     Max(i64),
-    /// The fewest characters.
+    /// The fewest characters of a text, or values of a list.
     MinLen(i64),
-    /// The most characters.
+    /// The most characters of a text, or values of a list.
     MaxLen(i64),
 }
 ```
@@ -1807,7 +1807,7 @@ The failure of each query.
 ### `Live`
 
 ```blood reference
-pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.StoreError }
+pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.Error }
 ```
 
 Sends the commands of typeo to one database.
@@ -1821,6 +1821,32 @@ provide { typeo.mongo.Live(db) } { .. }
 
 For a transaction, use the database of a session: `let db = session.database("shop")`.
 The layer fails if the system has no random bytes for new IDs.
+
+<a id="transaction-fn"></a>
+
+### `transaction`
+
+```blood reference
+pub fn transaction<T>(client: mongo.Client, database: str, body: mongo.Database -> Result<T, typeo.Error> from
+```
+
+Runs `body` in a transaction: all its changes are stored, or none.
+
+`body` gets the database of the transaction. Provide the layer **in** it, and call a function that
+has the queries:
+
+```blood
+let order = typeo.mongo.transaction(client, "shop") { db =>
+    provide { typeo.mongo.Live(db) } { try place(customer, lines) }
+}?
+```
+
+Nothing is stored if `body` gives `.Err(e)` or fails with an error of its own. If MongoDB stops the
+transaction because a different one changed the same document, or the connection stops in `body`, it runs again after a
+short wait, for up to 10 seconds. So it must do nothing outside the database.
+
+It fails with `OutcomeUnknown` if the connection stopped during the commit and the
+result is not known. MongoDB needs a replica set for transactions.
 
 ## The recorder
 

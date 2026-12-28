@@ -21,9 +21,9 @@ pub struct ModelAttrs {
     pub min: i64 = 0,
     /// On a number: the largest value that a write accepts.
     pub max: i64 = 0,
-    /// On text: the fewest characters that a write accepts.
+    /// On text or a list: the fewest characters or values that a write accepts.
     pub min_len: i64 = 0,
-    /// On text: the most characters that a write accepts.
+    /// On text or a list: the most characters or values that a write accepts.
     pub max_len: i64 = 0,
 }
 

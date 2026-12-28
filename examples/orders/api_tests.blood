@@ -1,0 +1,27 @@
+/// The API with a store that has prepared replies: no server is necessary.
+namespace orders
+
+test "a line with no pieces is refused before the database" {
+    let id = "0123456789abcdef01234567"
+    assert std.json.decode<OrderForm>(r#"{"customer":"0123456789abcdef01234567","lines":[{"item":"0123456789abcdef01234567","pieces":2}]}"#)?.customer.to_hex() == id
+    for bad in ["0", "-2", "\"2\""] {
+        let body = "{\"customer\":\"$id\",\"lines\":[{\"item\":\"$id\",\"pieces\":$bad}]}"
+        assert (try std.json.decode<OrderForm>(body)) is .Err(_)
+    }
+}
+
+test "an order of an unknown customer changes no stock" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Count(0))
+        let id: typeo.Id<Item> = typeo.Id.from_raw(bson.ObjectId.ZERO)
+        let reason = try {
+            place(typeo.Id.from_raw(bson.ObjectId.ZERO), [Wish { item: id, pieces: Pieces(1) }])?
+            "it was accepted"
+        } catch {
+            Refused.NoCustomer => "no customer",
+            _ => ?,
+        }
+        assert reason == "no customer"
+        assert typeo.RecorderControl.sent().len() == 1
+    }
+}

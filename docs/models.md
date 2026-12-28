@@ -64,7 +64,7 @@ pub struct Customer {
 | `created` | one date | typeo stores the time of the insert. See [Times](#times) |
 | `updated` | one date | typeo stores the time of the insert and of each update |
 | `min: 0`, `max: 100` | a number | The smallest and the largest value |
-| `min_len: 1`, `max_len: 20` | text | The fewest and the most characters |
+| `min_len: 1`, `max_len: 20` | text or a list | The fewest and the most characters or values |
 
 `unique`, `index` and `expires_after` do nothing until you call [`typeo.sync_indexes`](indexes.md). An attribute that cannot
 work, such as `min` on text, stops the build.
@@ -85,6 +85,12 @@ The ID can have a different type, such as `i64` or `str`. Then you must give the
 `Customer` does. An ID cannot be optional, and an update cannot change it.
 
 To store the ID of a different model in a field, see [References](references.md).
+
+### In JSON
+
+Add `std.Json` to a model to use it in an HTTP API: `@derive(typeo.Model, std.Json)`. A `typeo.Id` is then a string of 24 hex digits, and
+a `typeo.Key` is its value. A text that is not an ID fails, and so does a missing ID. `bson.DateTime` has no JSON form: for a model with a
+date, make a struct for the answer. [examples/orders](../examples/orders) does this.
 
 ## Fields that can be left out
 

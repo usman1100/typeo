@@ -13,7 +13,7 @@ pub fn insert<M, N: bson.Encode>(new: N) -> Insert<M> from {} { Insert { draft: 
 
 /// Checks the rules, stores the document and returns it with its ID and its defaults.
 pub fn Insert.run<M: Model + bson.Encode + bson.Decode>(q: Insert<M>) -> M from {} needs { Store } fails { Error } {
-    let (made, document) = prepare<M>(q.draft)?
+    let (made, document) = prepare<M>(q.draft, Model.rules<M>())?
     try { Store.insert(InsertCommand { collection: Model.collection<M>(), document })? } catch { e => fail from_store(e) }
     made
 }
@@ -40,8 +40,9 @@ pub fn InsertMany.run<M: Model + bson.Encode + bson.Decode>(q: InsertMany<M>) ->
     if q.drafts.is_empty() { return [] }
     let out: Vec<M> = Vec.with_capacity(q.drafts.len())
     let documents: Vec<bson.Document> = Vec.with_capacity(q.drafts.len())
+    let rules = Model.rules<M>()
     for i in 0..q.drafts.len() {
-        let (made, document) = try { prepare<M>(q.drafts[i])? } catch {
+        let (made, document) = try { prepare<M>(q.drafts[i], rules)? } catch {
             Error.Invalid { field, rule } => fail .Invalid { field: "$i.$field", rule: rule.clone() },
             _ => ?,
         }
@@ -55,19 +56,18 @@ pub fn InsertMany.run<M: Model + bson.Encode + bson.Decode>(q: InsertMany<M>) ->
 }
 
 /// Adds the ID and the defaults, and checks the rules. Returns the value and its document.
-priv fn prepare<M: Model + bson.Encode + bson.Decode>(draft: Result<bson.Document, bson.Error>) -> (M, bson.Document) from {} needs { Store } fails { Error } {
-    let start = match draft {
-        .Ok(d) => d.clone(),
+priv fn prepare<M: Model + bson.Encode + bson.Decode>(draft: Result<bson.Document, bson.Error>, rules: Vec<Rule>) -> (M, bson.Document) from {} needs { Store } fails { Error } {
+    let whole = match draft {
+        .Ok(d) => if d.contains("_id") { d.clone() } else { with_id(d, bson.value(Store.new_id())) },
         .Err(e) => fail not_valid(e),
     }
     for key in [Model.created_field<M>(), Model.updated_field<M>()] {
-        if !key.is_empty() && !start.contains(key) { start.push(key, Store.now()) }
+        if !key.is_empty() && !whole.contains(key) { whole.push(key, Store.now()) }
     }
-    let whole = if start.contains("_id") { start } else { with_id(start, bson.value(Store.new_id())) }
     // The read adds the defaults and checks the refined types.
-    let made = try { bson.from_document<M>(whole)? } catch { e => fail not_valid(e) }
+    let made = try { bson.Decode.from_bson<M>(.Document(move whole))? } catch { e => fail not_valid(e) }
     let document = try { bson.to_document(made)? } catch { e => fail not_valid(e) }
-    check_rules(document, Model.rules<M>())?
+    check_rules(document, rules)?
     (made, document)
 }
 

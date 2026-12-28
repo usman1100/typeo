@@ -15,6 +15,6 @@ pub fn RawAggregate.all<M: Model, R: bson.Decode>(q: RawAggregate<M, R>) -> Vec<
     let c = AggregateCommand { collection: Model.collection<M>(), pipeline: q.pipeline.clone() }
     let documents = try { Store.aggregate(c)? } catch { e => fail from_store(e) }
     let out: Vec<R> = Vec.with_capacity(documents.len())
-    for d in documents { out.push(read_document<R>(d)?) }
+    for i in 0..documents.len() { out.push(read_document<R>(moved(mut documents, i))?) }
     out
 }

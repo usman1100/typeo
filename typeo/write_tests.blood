@@ -13,6 +13,7 @@ struct Part {
     @typeo.Model(min: 0)
     price: f64 = 1.5,
     shelf: Stock = Stock(7),
+    @typeo.Model(min_len: 1, max_len: 2)
     tags: Vec<str> = ["new"],
     @typeo.Model(max_len: 3)
     note: Option<str>,
@@ -44,8 +45,8 @@ test "insert keeps the values and the ID that the user gives" {
     provide { typeo.Recorder } {
         typeo.RecorderControl.reply(.Inserted)
         let id: typeo.Id<Part> = typeo.Id.from_raw(bson.ObjectId.ZERO)
-        let made = Part.insert(.{ id: .Some(id), sku: "B-10", stock: 5, shelf: .Some(0), tags: .Some([]), note: .Some("old") }).run()?
-        assert made == Part { id, sku: "B-10", stock: 5, shelf: Stock(0), tags: [], note: .Some("old") }
+        let made = Part.insert(.{ id: .Some(id), sku: "B-10", stock: 5, shelf: .Some(0), tags: .Some(["a", "b"]), note: .Some("old") }).run()?
+        assert made == Part { id, sku: "B-10", stock: 5, shelf: Stock(0), tags: ["a", "b"], note: .Some("old") }
     }
 }
 
@@ -58,6 +59,8 @@ test "a value that breaks a rule is not sent" {
         assert refused(.{ sku: "B" }) == .Invalid { field: "sku", rule: "min_len 2" }
         assert refused(.{ sku: "B-100" }) == .Invalid { field: "sku", rule: "max_len 4" }
         assert refused(.{ sku: "B-10", note: .Some("long") }) == .Invalid { field: "note", rule: "max_len 3" }
+        assert refused(.{ sku: "B-10", tags: .Some([]) }) == .Invalid { field: "tags", rule: "min_len 1" }
+        assert refused(.{ sku: "B-10", tags: .Some(["a", "b", "c"]) }) == .Invalid { field: "tags", rule: "max_len 2" }
         assert refused(.{ sku: "B-10", shelf: .Some(-1) }) is .Invalid { field, rule } && field == "shelf" && rule.contains("self >= 0")
     }
 }

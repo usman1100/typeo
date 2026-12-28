@@ -32,7 +32,7 @@ priv fn on_insert<M: Model + bson.Encode + bson.Decode, P>(u: Update<M, P>, draf
             fail .Invalid { field: "_id", rule: "the same ID in the filter and in the new document" }
         }
     }
-    let (_, whole) = prepare<M>(.Ok(start))?
+    let (_, whole) = prepare<M>(.Ok(start), Model.rules<M>())?
 
     // MongoDB also copies the other equal values of the filter. A field that `whole` does not have
     // would then come from the filter, and possibly be only a part of a nested struct.

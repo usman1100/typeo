@@ -20,6 +20,7 @@
 
 - [Reference](reference.md): each public type and function.
 - [How it works](how-it-works.md): the generated code and the driver boundary.
+- [Speed](speed.md): typeo compared with the plain driver.
 - [Limits](limits.md): what typeo does not do. Read it before you select typeo.
 
 The guides use one set of models, which is in [Models](models.md#the-models-of-this-guide). In the

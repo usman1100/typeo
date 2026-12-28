@@ -10,7 +10,7 @@ All queries fail with `typeo.Error`.
 | `TooMany { limit }` | `.all()` has no limit, and more than 1,000 documents match | Add `.limit(n)` |
 | `InsertStopped { stored, cause }` | `insert_many` stopped. The first `stored` documents are in the database | Examine `cause`, and continue after the document that it refused |
 | `OutcomeUnknown` | The connection stopped after the send | Read before you write again |
-| `Store { message, code, restart_transaction }` | A different error of the driver or the server | If `restart_transaction` is true, [start the transaction again](transactions.md#if-two-transactions-change-the-same-document). If not, record it, and stop |
+| `Store { message, code, restart_transaction }` | A different error of the driver or the server | If `restart_transaction` is true, [start the transaction again](transactions.md#run-a-transaction). If not, record it, and stop |
 
 Handle the errors that a user can cause, and let the others continue:
 
@@ -73,5 +73,5 @@ the text of `message`: it can change.
 
 ## Errors outside a query
 
-`typeo.mongo.Live(db)` fails with `typeo.StoreError` if the system has no random bytes for new IDs. `mongo.Client.connect` and the
+`typeo.mongo.Live(db)` fails with `Store` if the system has no random bytes for new IDs. `mongo.Client.connect` and the
 session functions fail with `mongo.Error`.

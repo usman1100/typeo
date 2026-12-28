@@ -46,10 +46,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -97,7 +97,7 @@ fn run() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys.IoErr
     }
 }
 
-pub fn main() fails { mongo.Error, typeo.Error, typeo.StoreError, std.sys.IoError } {
+pub fn main() fails { mongo.Error, typeo.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         let client = mongo.Client.connect(std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017")?
         defer client.close()
@@ -172,7 +172,8 @@ let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stoc
 - Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [totals](docs/totals.md), [references](docs/references.md), [indexes](docs/indexes.md),
   [change a model](docs/change-a-model.md), [transactions](docs/transactions.md), [errors](docs/errors.md),
   [tests](docs/tests.md), [raw BSON](docs/raw.md).
-- [Reference](docs/reference.md), [how it works](docs/how-it-works.md) and [limits](docs/limits.md).
+- [Reference](docs/reference.md), [how it works](docs/how-it-works.md), [speed](docs/speed.md) and [limits](docs/limits.md).
+- Examples: [a stock program](examples/stock) and [an order service over HTTP](examples/orders).
 
 ## Work on typeo
 

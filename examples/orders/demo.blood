@@ -1,0 +1,52 @@
+/// Uses each part of the API, without a socket.
+namespace orders
+
+/// The status of a refused request.
+priv fn status<T>(r: Result<T, http.ClientError>) -> str {
+    match r {
+        .Ok(_) => "accepted",
+        .Err(.Response { status, .. }) => "refused with $status",
+        .Err(.Request { .. }) => "not sent",
+    }
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+priv fn wish(i: Item, pieces: i64) -> Wish { Wish { item: i.id, pieces: Pieces(pieces) } }
+
+priv fn number(n: i64) -> str { "$n" }
+
+priv fn visit() needs { http.Call, std.sys.Stdio } fails { http.ClientError, std.sys.IoError } {
+    let api = Api.Http.Client { base: "http://local" }
+    let bolt = api.add_item(ItemForm { sku: "B-10", name: "Bolt", price: 25, stock: 10 })?
+    let nut = api.add_item(ItemForm { sku: "N-10", name: "Nut", price: 5, stock: 100 })?
+    say("The same SKU again: ${status(try api.add_item(ItemForm { sku: "B-10", name: "Bolt", price: 1 }))}")?
+    say("No name: ${status(try api.add_item(ItemForm { sku: "X", name: "", price: 1 }))}")?
+    say("Items with \"u\": ${std.text.join([ i.name.clone() for i in api.items(.Some("u"))? ], ", ")}")?
+
+    let ada = api.add_customer(CustomerForm { email: "ada@example.com", name: "Ada" })?
+    let ben = api.add_customer(CustomerForm { email: "ben@example.com", name: "Ben" })?
+    let first = api.order(OrderForm { customer: ada.id, lines: [wish(bolt, 4), wish(nut, 8)] })?
+    let bought = std.text.join([ "${number(l.pieces)} ${l.name}" for l in first.lines ], " and ")
+    say("${first.customer} pays ${first.total} cents for $bought")?
+    api.order(OrderForm { customer: ben.id, lines: [wish(nut, 2)] })?
+
+    // The nuts of this order go back, because there are not enough bolts.
+    let large = OrderForm { customer: ben.id, lines: [wish(nut, 50), wish(bolt, 7)] }
+    say("Too many bolts: ${status(try api.order(large))}")?
+    say("An order without lines: ${status(try api.order(OrderForm { customer: ben.id, lines: [] }))}")?
+    say("In stock: ${std.text.join([ "${i.stock} ${i.name}" for i in api.items(.None)? ], ", ")}")?
+
+    say("The first order again: ${api.receipt(first.id.to_hex())? == first}")?
+    say("A wrong ID: ${status(try api.receipt("7"))}")?
+    say("Orders of Ada: ${api.receipts(ada.id.to_hex())?.len()}")?
+    for b in api.best_customers()? { say("${b.customer}: ${b.orders} order, ${b.total} cents")? }
+}
+
+/// Deletes the database `typeo_orders_demo`, and shows what the API answers.
+pub fn demo(client: mongo.Client) needs { mongo.Io, std.sys.Stdio } fails { mongo.Error, typeo.Error, http.ClientError, std.sys.IoError } {
+    let db = client.database("typeo_orders_demo")
+    db.drop()?
+    provide { typeo.mongo.Live(db) } { typeo.sync_indexes([Item.spec(), Customer.spec(), Order.spec()])? }
+    provide { Api.Live(client, "typeo_orders_demo"), Api.Http.App, http.Call.Loopback } { visit()? }
+}

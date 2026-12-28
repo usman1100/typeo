@@ -11,6 +11,7 @@ scripts/live.sh                         # the live tests and the documentation, 
 
 - Add a test for each change. If a wrong program must stop the build, add it to `build_errors/cases/`.
 - Add a line to `CHANGELOG.md` if a user can see the change.
+- `scripts/speed.sh` compares the speed with the plain driver. Use it after a change of a read or a write.
 - `MONGO_VERSION=8 scripts/live.sh` uses a different version of MongoDB.
 
 ## Make a release

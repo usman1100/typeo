@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 (2026-12-28)
+
+- `typeo.mongo.transaction(client, "shop") { db => .. }`: commits, starts again after a conflict, and repeats a commit that lost its
+  connection. See [Transactions](docs/transactions.md).
+- `typeo.Id` and `typeo.Key` have a JSON form, so a model can have `@derive(std.Json)`.
+- `min_len` and `max_len` also work on a list.
+- Faster: a read of 1,000 documents needed 44% more time than the plain driver, and now needs 12% more. `insert_many` needed 102% more, and
+  now needs 78% more. One document needs the same time. See [Speed](docs/speed.md).
+- A new example: [an order service over HTTP](examples/orders).
+
+Changes that can stop your build:
+
+- `typeo.mongo.Live(db)` fails with `typeo.Error`, not with `typeo.StoreError`. Remove `typeo.StoreError` from your `fails { .. }`, and
+  remove its arms in a `catch`.
+
 ## 0.6.0 (2026-12-28)
 
 - `.group([..])` on a read: sums, averages, counts, and smallest and largest values for each group. The build checks each field of

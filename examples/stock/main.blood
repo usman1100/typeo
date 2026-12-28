@@ -60,7 +60,7 @@ priv fn shop() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys
     }
 }
 
-pub fn main() fails { mongo.Error, typeo.Error, typeo.StoreError, std.sys.IoError } {
+pub fn main() fails { mongo.Error, typeo.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         let client = mongo.Client.connect(std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017")?
         defer client.close()

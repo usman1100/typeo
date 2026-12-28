@@ -117,15 +117,9 @@ test "live: a unique index refuses a second document" {
 
 /// Buys one piece through a layer of its own. The result is 0 if there is no piece.
 priv fn buy_one(db: mongo.Database, id: typeo.Id<Item>) -> u64 needs { mongo.Io } fails { typeo.Error } {
-    try {
-        provide { typeo.mongo.Live(db) } {
-            let f = Item.fields()
-            Item.update_one(f.id.eq(id).and(f.stock.gte(1))).inc(f.stock, -1).run()?.matched
-        }
-    } catch {
-        typeo.StoreError.Failed { message } => fail .Store { message },
-        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
-        _ => ?,
+    provide { typeo.mongo.Live(db) } {
+        let f = Item.fields()
+        Item.update_one(f.id.eq(id).and(f.stock.gte(1))).inc(f.stock, -1).run()?.matched
     }
 }
 
@@ -379,7 +373,7 @@ test "live: a filter sees the stored document, not the defaults of the struct" {
 }
 
 /// The wrong helper of docs/transactions.md.
-priv fn wrong_transaction(session: mongo.Session, body: () -> () fails E) needs { mongo.Io } fails { E, typeo.StoreError, mongo.Error } {
+priv fn wrong_transaction(session: mongo.Session, body: () -> () fails E) needs { mongo.Io } fails { E, typeo.Error, mongo.Error } {
     let inside = session.database("typeo_trap")
     session.begin()?
     provide { typeo.mongo.Live(inside) } { body()? }
@@ -404,7 +398,7 @@ test "live: a closure runs outside the transaction of a helper" {
 }
 
 /// Inserts in a transaction, and closes the session without a commit.
-priv fn leave_open(client: mongo.Client) needs { mongo.Io } fails { mongo.Error, typeo.Error, typeo.StoreError } {
+priv fn leave_open(client: mongo.Client) needs { mongo.Io } fails { mongo.Error, typeo.Error } {
     let session = client.start_session()?
     defer session.close()
     let inside = session.database("typeo_open")
@@ -495,35 +489,23 @@ test "live: an upsert inserts a full document, or changes the one that matches" 
 
 /// Adds one piece, and inserts the item if it is not there.
 priv fn add_one(db: mongo.Database) -> u64 needs { mongo.Io } fails { typeo.Error } {
-    try {
-        provide { typeo.mongo.Live(db) } {
-            let f = Item.fields()
-            let add = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10" }).inc(f.stock, 1)
-            match (try add.run()) {
-                .Ok(counts) => counts.inserted,
-                .Err(.Duplicate { .. }) => add.run()?.inserted,
-                .Err(e) => fail e.clone(),
-            }
+    provide { typeo.mongo.Live(db) } {
+        let f = Item.fields()
+        let add = Item.upsert_one(f.sku.eq("B-10"), .{ sku: "B-10" }).inc(f.stock, 1)
+        match (try add.run()) {
+            .Ok(counts) => counts.inserted,
+            .Err(.Duplicate { .. }) => add.run()?.inserted,
+            .Err(e) => fail e.clone(),
         }
-    } catch {
-        typeo.StoreError.Failed { message } => fail .Store { message },
-        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
-        _ => ?,
     }
 }
 
 /// Takes the item with the most pieces that nobody took. The result is empty if there is none.
 priv fn take_one(db: mongo.Database) -> str needs { mongo.Io } fails { typeo.Error } {
-    try {
-        provide { typeo.mongo.Live(db) } {
-            let f = Item.fields()
-            let taken = Item.find_and_update(f.note.is_missing()).sort(f.stock.desc()).set(.{ note: .Set("taken") }).run()?
-            if taken is .Some(item) { item.sku.clone() } else { "" }
-        }
-    } catch {
-        typeo.StoreError.Failed { message } => fail .Store { message },
-        typeo.StoreError.Duplicate { .. } | typeo.StoreError.OutcomeUnknown => fail .Store { message: "the layer did not start" },
-        _ => ?,
+    provide { typeo.mongo.Live(db) } {
+        let f = Item.fields()
+        let taken = Item.find_and_update(f.note.is_missing()).sort(f.stock.desc()).set(.{ note: .Set("taken") }).run()?
+        if taken is .Some(item) { item.sku.clone() } else { "" }
     }
 }
 
@@ -879,6 +861,74 @@ test "live: groups and totals" {
             let start = bson.DateTime.parse_rfc3339("2026-01-31T19:00:00Z")?
             let months = Login.find(typeo.every()).group([m.month.key_date(l.made_at, .Month, "Asia/Karachi"), m.logins.count()]).all()?
             assert months.len() == 1 && bson.DateTime.from_time(months[0].month) == start && months[0].logins == 1
+        }
+    }
+}
+
+@derive(Copy, Show)
+struct NotEnough { left: i64 }
+
+/// Takes `pieces` from one item and gives them to a different one.
+priv fn move_pieces(from_id: typeo.Id<Item>, to_id: typeo.Id<Item>, pieces: i64) needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    let taken = Item.update_one(f.id.eq(from_id).and(f.stock.gte(pieces))).inc(f.stock, -pieces).run()?
+    if taken.matched == 0 { fail .Invalid { field: "stock", rule: "$pieces pieces or more" } }
+    let _ = Item.update_one(f.id.eq(to_id)).inc(f.stock, pieces).run()?
+}
+
+priv fn move_in(db: mongo.Database, a: typeo.Id<Item>, b: typeo.Id<Item>) needs { mongo.Io } fails { typeo.Error } {
+    provide { typeo.mongo.Live(db) } { move_pieces(a, b, 1)? }
+}
+
+/// Moves one piece five times, each in its own transaction.
+priv fn move_five(client: mongo.Client, a: typeo.Id<Item>, b: typeo.Id<Item>) needs { mongo.Io } fails { typeo.Error } {
+    for _i in 0..5 { typeo.mongo.transaction(client, "typeo_all") { db => try move_in(db, a, b) }? }
+}
+
+/// Inserts one item, and then stops with an error of typeo or with its own.
+priv fn insert_and_stop(db: mongo.Database, a: typeo.Id<Item>, own: bool) needs { mongo.Io } fails { typeo.Error, NotEnough } {
+    provide { typeo.mongo.Live(db) } {
+        Item.insert(.{ sku: "C" }).run()?
+        if own { fail NotEnough { left: 3 } }
+        move_pieces(a, a, 1)?
+    }
+}
+
+@tag("live")
+test "live: a transaction stores all changes or none, and starts again after a conflict" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let client = fresh("typeo_all")?
+        defer client.close()
+        let (a, b) = provide { typeo.mongo.Live(client.database("typeo_all")) } {
+            (Item.insert(.{ sku: "A", stock: 40 }).run()?.id, Item.insert(.{ sku: "B", stock: 0 }).run()?.id)
+        }
+        let workers: Vec<u64> = [ i for i in 0..8 ]
+        // All change the same two documents, so MongoDB stops some of them.
+        let results = std.tasks.par_map(workers) { _w => try move_five(client, a, b) }
+        for r in results { assert r is .Ok(_) }
+        provide { typeo.mongo.Live(client.database("typeo_all")) } {
+            let f = Item.fields()
+            assert Item.find(f.id.eq(a)).first()? is .Some(i) && i.stock == 0
+            assert Item.find(f.id.eq(b)).first()? is .Some(i) && i.stock == 40
+
+            // The first change goes back if the body stops, with an error of typeo or with its own.
+            for own in [false, true] {
+                let stopped = try {
+                    typeo.mongo.transaction(client, "typeo_all") { db =>
+                        try { .Ok(insert_and_stop(db, a, own)?) } catch {
+                            NotEnough { left } => fail NotEnough { left },
+                            e => .Err(e),
+                        }
+                    }?
+                    "it did not stop"
+                } catch {
+                    NotEnough { left } => "own $left",
+                    typeo.Error.Invalid { field, .. } => field.clone(),
+                    _ => ?,
+                }
+                assert stopped == if own { "own 3" } else { "stock" }
+            }
+            assert Item.find(typeo.every()).count()? == 2
         }
     }
 }

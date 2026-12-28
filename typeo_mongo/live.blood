@@ -12,7 +12,7 @@ namespace typeo.mongo
 ///
 /// For a transaction, use the database of a session: `let db = session.database("shop")`.
 /// The layer fails if the system has no random bytes for new IDs.
-pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.StoreError } {
+pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { typeo.Error } {
     let ids: std.sync.Mutex<bson.ObjectIdGenerator> = new_ids()?
 
     fn new_id() -> bson.ObjectId {
@@ -26,7 +26,7 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
         // The cursor borrows the collection, so the collection needs a name.
         let items = db.collection(c.collection)
         let options = mongo.FindOptions { sort: c.sort.clone(), projection: c.projection.clone(), skip: c.skip, limit: c.limit }
-        try { items.find(c.filter, options)?.all<bson.Document>()? } catch { e => fail read_error(e) }
+        try { read_all(items.find(c.filter, options)?)? } catch { e => fail read_error(e) }
     }
 
     fn count(c: typeo.CountCommand) -> u64 fails { typeo.StoreError } {
@@ -78,7 +78,7 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
 
     fn aggregate(c: typeo.AggregateCommand) -> Vec<bson.Document> fails { typeo.StoreError } {
         let items = db.collection(c.collection)
-        try { items.aggregate(c.pipeline)?.all<bson.Document>()? } catch {
+        try { read_all(items.aggregate(c.pipeline)?)? } catch {
             // Only these two stages write. A read changes nothing, so its outcome is never unknown.
             e => fail if writes(c.pipeline) { store_error(e) } else { read_error(e) },
         }
@@ -106,10 +106,21 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
     }
 }
 
-priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Random } fails { typeo.StoreError } {
-    let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Failed { message: "no random bytes for new IDs: $e" } }
+priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Random } fails { typeo.Error } {
+    let seed = try { std.sys.Random.bytes(8)? } catch { e => fail .Store { message: "no random bytes for new IDs: $e" } }
     let process = [seed[0], seed[1], seed[2], seed[3], seed[4]]
     std.sync.Mutex.new(bson.ObjectIdGenerator.new(process, std.bytes.load_u32_le(seed, 4)))
+}
+
+/// All documents of a cursor. `Cursor.all` of the driver copies each document one more time.
+priv fn read_all(move cursor: mongo.Cursor) -> Vec<bson.Document> from {} needs { mongo.Io } fails { mongo.Error } {
+    defer cursor.close()
+    let out: Vec<bson.Document> = []
+    while cursor.advance()? {
+        let raw = cursor.current()?
+        out.push(try { raw.to_document()? } catch { e => fail .Protocol("bad document in the results: $e") })
+    }
+    out
 }
 
 priv fn writes(pipeline: Vec<bson.Document>) -> bool {
