@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not released)
+## 0.3.0 (2026-12-28)
 
 - `.each { item => .. }` on a read: any number of documents, with only 1,000 in memory.
 - `@derive(typeo.Part)`: reads only some fields of a model. The build compares them with the model.
