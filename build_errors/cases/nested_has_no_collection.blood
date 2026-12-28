@@ -1,0 +1,4 @@
+// error: find
+namespace cases
+
+pub fn nested_has_no_collection() -> u64 needs { typeo.Store } fails { typeo.Error } { Size.find(typeo.every()).count()? }

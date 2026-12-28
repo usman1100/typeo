@@ -6,7 +6,7 @@ namespace stock
 pub struct Item {
     @typeo.Model(id)
     pub id: typeo.Id<Item>,
-    @typeo.Model(min_len: 1)
+    @typeo.Model(unique, min_len: 1)
     pub sku: str,
     pub name: str,
     @typeo.Model(min: 0)
@@ -32,6 +32,8 @@ priv fn show(items: Vec<Item>) needs { std.sys.Stdio } fails { std.sys.IoError }
 }
 
 priv fn shop() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys.IoError } {
+    // A real program does this in a deployment step, not at each start.
+    typeo.sync_indexes([Item.spec()])?
     Item.delete_many(typeo.every()).run()?
     let bolt = Item.insert(.{ sku: "B-10", name: "Bolt", stock: 5 }).run()?
     Item.insert(.{ sku: "N-10", name: "Nut", stock: 80 }).run()?
@@ -49,6 +51,11 @@ priv fn shop() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys
     match (try Item.insert(.{ sku: "W-10", name: "Washer", stock: -1 }).run()) {
         .Ok(_) => std.sys.Stdio.write_out("The wrong stock was accepted\n")?,
         .Err(.Invalid { field, rule }) => std.sys.Stdio.write_out("Refused: ${field} must keep ${rule}\n")?,
+        .Err(e) => fail e,
+    }
+    match (try Item.insert(.{ sku: "B-10", name: "Second bolt" }).run()) {
+        .Ok(_) => std.sys.Stdio.write_out("The second B-10 was accepted\n")?,
+        .Err(.Duplicate { index }) => std.sys.Stdio.write_out("Refused: the index ${index} already has this value\n")?,
         .Err(e) => fail e,
     }
 }

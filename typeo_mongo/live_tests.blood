@@ -175,3 +175,145 @@ test "live: an aborted transaction leaves no document" {
         provide { typeo.mongo.Live(outside) } { assert Item.find(typeo.every()).count()? == 1 }
     }
 }
+
+@derive(typeo.Nested, Eq, Show)
+struct Address {
+    city: str,
+    visits: i64 = 0,
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Order { sku: str, pieces: i64 }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "customers")
+struct Customer {
+    @typeo.Model(id)
+    id: i64,
+    name: str,
+    @typeo.Model(unique)
+    email: Option<str>,
+    address: Option<Address>,
+    orders: Vec<Order> = [],
+    tags: Vec<str> = [],
+}
+
+@tag("live")
+test "live: nested fields and arrays" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_nested")?
+        defer client.close()
+        let db = client.database("typeo_nested")
+        provide { typeo.mongo.Live(db) } {
+            let (f, a, o) = (Customer.fields(), Address.fields(), Order.fields())
+            let one: Vec<Order> = [Order { sku: "bolt", pieces: 9 }, Order { sku: "nut", pieces: 1 }]
+            let two: Vec<Order> = [Order { sku: "bolt", pieces: 1 }]
+            Customer.insert(.{ id: 1, name: "A", address: .Some(Address { city: "Lahore" }), orders: .Some(one), tags: .Some(["vip", "new"]) }).run()?
+            Customer.insert(.{ id: 2, name: "B", orders: .Some(two) }).run()?
+
+            assert Customer.find(f.address.at(a.city).eq("Lahore")).count()? == 1
+            assert Customer.find(f.tags.has("vip")).count()? == 1
+            assert Customer.find(f.tags.has("v")).count()? == 0
+
+            // Customer 1 has a nut and has an order of 9, but no order of 9 nuts.
+            assert Customer.find(f.orders.any(o.sku.eq("nut").and(o.pieces.gt(5)))).count()? == 0
+            assert Customer.find(f.orders.any(o.sku.eq("nut")).and(f.orders.any(o.pieces.gt(5)))).count()? == 1
+            assert Customer.find(f.orders.any(o.sku.eq("bolt").and(o.pieces.gt(5)))).count()? == 1
+
+            let known = f.address.is_missing().not()
+            assert Customer.update_many(known).inc(f.address.at(a.visits), 2).run()?.modified == 1
+            assert Customer.find(f.id.eq(1)).first()? is .Some(c) && c.address == .Some(Address { city: "Lahore", visits: 2 })
+            assert Customer.find(f.id.eq(2)).first()? is .Some(c) && c.address is .None
+            Customer.update_one(f.id.eq(1)).pull(f.orders, Order { sku: "nut", pieces: 1 }).run()?
+            assert Customer.find(f.id.eq(1)).first()? is .Some(c) && c.orders.len() == 1
+        }
+    }
+}
+
+@tag("live")
+test "live: all_checked reports the bad documents of a collection" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_checked")?
+        defer client.close()
+        let db = client.database("typeo_checked")
+        let raw = db.collection("customers")
+        let ada = bson.doc().with("name", "Ada")
+        raw.insert_one(ada.clone().with("_id", 1i64).with("extra", true).with("address", bson.Value.Null))?
+        raw.insert_one(bson.doc().with("_id", 2i64))?
+        raw.insert_one(bson.doc().with("_id", 3i64).with("name", bson.Value.Null))?
+        raw.insert_one(bson.doc().with("_id", 4i64).with("name", 7i64))?
+        raw.insert_one(ada.clone().with("_id", 5i64).with("address", bson.doc().with("city", false)))?
+        raw.insert_one(ada.clone().with("_id", 6i64).with("tags", "vip"))?
+        raw.insert_one(ada.clone().with("_id", "seven"))?
+        provide { typeo.mongo.Live(db) } {
+            let f = Customer.fields()
+            let r = Customer.find(typeo.every()).sort(f.id.asc()).all_checked()?
+            assert r.good == [Customer { id: 1, name: "Ada", email: .None, address: .None }]
+            assert ["${b.id} ${b.path}" for b in r.bad] == ["2 name", "3 name", "4 name", "5 address.city", "6 tags", "seven _id"]
+            assert (try Customer.find(typeo.every()).sort(f.id.asc()).all()) is .Err(.BadDocument { id, path, .. }) && id == "2" && path == "name"
+            // A repair: the filter finds the documents that do not have the field.
+            assert Customer.update_many(f.name.is_missing()).set(.{ name: .Set("unknown") }).run()?.modified == 1
+            assert Customer.find(typeo.every()).all_checked()?.good.len() == 2
+            // An update keeps a field that the struct does not have.
+            Customer.update_one(f.id.eq(1)).set(.{ name: .Set("Eve") }).run()?
+        }
+        assert raw.count_documents(bson.doc().with("extra", true).with("name", "Eve"))? == 1
+    }
+}
+
+@tag("live")
+test "live: sync makes each index one time" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_sync")?
+        defer client.close()
+        let db = client.database("typeo_sync")
+        provide { typeo.mongo.Live(db) } {
+            let (f, a) = (Customer.fields(), Address.fields())
+            let specs = [Customer.spec(), typeo.index([f.address.at(a.city).asc(), f.name.desc()])]
+            let first = typeo.sync_indexes(specs)?
+            assert [i.name.clone() for i in first.created] == ["email_1", "address.city_1_name_-1"]
+            assert first.different.is_empty() && first.unknown.is_empty()
+            assert typeo.sync_indexes(specs)? == typeo.SyncReport { created: [], different: [], unknown: [] }
+
+            // Two customers can have no email, but not the same email.
+            for id in [1i64, 2] { Customer.insert(.{ id, name: "A" }).run()? }
+            Customer.insert(.{ id: 3, name: "A", email: .Some("a@example.com") }).run()?
+            assert (try Customer.insert(.{ id: 4, name: "A", email: .Some("a@example.com") }).run()) is .Err(.Duplicate { index }) && index == "email_1"
+
+            // The stored names already break this index, so the server refuses to make it.
+            assert (try typeo.sync_indexes([typeo.unique_index([f.name.asc()])])) is .Err(.Duplicate { .. })
+            db.collection("customers").create_index(bson.doc().with("name", 1i32))?
+            let after = typeo.sync_indexes([Customer.spec(), typeo.unique_index([f.name.asc()])])?
+            assert after.created.is_empty()
+            assert [i.name.clone() for i in after.different] == ["name_1"]
+            assert [i.name.clone() for i in after.unknown] == ["address.city_1_name_-1"]
+        }
+    }
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Total {
+    name: str,
+    customers: i64,
+}
+
+@tag("live")
+test "live: a raw aggregation" {
+    provide { std.sys.Host } {
+        let client = fresh("typeo_raw")?
+        defer client.close()
+        let db = client.database("typeo_raw")
+        provide { typeo.mongo.Live(db) } {
+            for (id, name) in [(1i64, "A"), (2i64, "A"), (3i64, "B")] { Customer.insert(.{ id, name: name.clone() }).run()? }
+            let group = bson.doc().with("_id", r"$name").with("customers", bson.doc().with(r"$sum", 1i64))
+            let shape = bson.doc().with("name", r"$_id").with("customers", 1i32)
+            let pipeline: Vec<bson.Document> = [
+                bson.doc().with(r"$group", group),
+                bson.doc().with(r"$project", shape),
+                bson.doc().with(r"$sort", bson.doc().with("name", 1i32)),
+            ]
+            let totals = typeo.raw_aggregate<Customer, Total>(pipeline).all()?
+            assert totals == [Total { name: "A", customers: 2 }, Total { name: "B", customers: 1 }]
+        }
+    }
+}

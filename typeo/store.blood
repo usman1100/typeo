@@ -54,6 +54,22 @@ pub struct DeleteCommand {
     pub many: bool,
 }
 
+@derive(Eq, Show)
+pub struct AggregateCommand {
+    pub collection: str,
+    pub pipeline: Vec<bson.Document>,
+}
+
+@derive(Eq, Show)
+pub struct IndexCommand {
+    pub collection: str,
+    /// The path and the direction of each field, in order.
+    pub keys: bson.Document,
+    pub unique: bool,
+    /// The index leaves out documents that do not have the field.
+    pub sparse: bool,
+}
+
 /// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.
 pub service Store {
     /// Makes an ID. This does not use the network.
@@ -63,4 +79,8 @@ pub service Store {
     fn insert(c: InsertCommand) fails { StoreError }
     fn update(c: UpdateCommand) -> UpdateCounts fails { StoreError }
     fn delete(c: DeleteCommand) -> u64 fails { StoreError }
+    fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError }
+    /// The definitions of the indexes. The list is empty if the collection does not exist.
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { StoreError }
+    fn create_index(c: IndexCommand) fails { StoreError }
 }

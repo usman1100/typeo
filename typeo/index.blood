@@ -1,0 +1,179 @@
+/// Index definitions and their synchronization.
+namespace typeo
+
+/// The indexes that a collection must have. `Item.spec()`, [[index]] and [[unique_index]] make one.
+@derive(Eq, Show)
+pub struct Spec {
+    priv collection: str,
+    priv indexes: Vec<IndexDefinition>,
+}
+
+@derive(Eq, Show)
+pub struct IndexDefinition {
+    priv keys: bson.Document,
+    priv unique: bool,
+    priv sparse: bool,
+}
+
+/// An index on fields of one model, in order: `typeo.index([f.name.asc(), f.stock.desc()])`.
+pub fn index<M: Model>(fields: [Order<M>]) -> Spec from {} { several(fields, false) }
+
+/// An index that refuses a second document with the same values. MongoDB counts a missing field as
+/// a value here.
+pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {} { several(fields, true) }
+
+priv fn several<M: Model>(fields: [Order<M>], unique: bool) -> Spec from {} {
+    let keys = bson.doc()
+    for f in fields { keys.push(f.path, f.direction) }
+    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique, sparse: false }] }
+}
+
+/// The name of an index in a collection.
+@derive(Eq, Show)
+pub struct IndexName {
+    pub collection: str,
+    pub name: str,
+}
+
+/// What [[sync_indexes]] did and found.
+@derive(Eq, Show)
+pub struct SyncReport {
+    /// Indexes that it made.
+    pub created: Vec<IndexName>,
+    /// Indexes on the correct fields with different options, such as an index that is not unique.
+    /// The rule of the model does not apply until you replace them.
+    pub different: Vec<IndexName>,
+    /// Indexes that no definition names.
+    pub unknown: Vec<IndexName>,
+}
+
+/// Makes the missing indexes. It never changes or deletes an index: the report shows the rest.
+///
+/// Call it in a deployment step, not at each start. It fails with [[Error.Duplicate]] if stored
+/// documents break a new unique index. Indexes that it made before the error stay.
+///
+/// ```blood
+/// typeo.sync_indexes([Item.spec(), typeo.index([f.name.asc(), f.stock.desc()])])?
+/// ```
+pub fn sync_indexes(specs: [Spec]) -> SyncReport from {} needs { Store } fails { Error } {
+    let report = SyncReport { created: [], different: [], unknown: [] }
+    for s in together(specs)? {
+        let stored = try { Store.list_indexes(s.collection)? } catch { e => fail from_store(e) }
+        for d in stored {
+            let (name, keys) = listed_index(d)?
+            if name == "_id_" { continue }
+            let found = IndexName { collection: s.collection.clone(), name }
+            match wanted(s.indexes, keys) {
+                .Some(w) => if !same_options(w, d) { report.different.push(found) },
+                .None => report.unknown.push(found),
+            }
+        }
+        for w in s.indexes {
+            if has_index(stored, w.keys)? { continue }
+            let c = IndexCommand { collection: s.collection.clone(), keys: w.keys.clone(), unique: w.unique, sparse: w.sparse }
+            try { Store.create_index(c)? } catch { e => fail from_store(e) }
+            report.created.push(IndexName { collection: s.collection.clone(), name: index_name(w.keys) })
+        }
+    }
+    report
+}
+
+/// One spec for each collection, without repeated indexes. All checks are here, before a command.
+priv fn together(specs: [Spec]) -> Vec<Spec> from {} fails { Error } {
+    let out: Vec<Spec> = []
+    for s in specs {
+        let at = out.len()
+        for i in 0..out.len() { if out[i].collection == s.collection { at = i } }
+        if at == out.len() { out.push(Spec { collection: s.collection.clone(), indexes: [] }) }
+        for d in s.indexes {
+            check_keys(d.keys)?
+            match wanted(out[at].indexes, d.keys) {
+                .None => out[at].indexes.push(d.clone()),
+                .Some(other) => if other != d { fail .Invalid { field: index_name(d.keys), rule: "one definition for each index" } },
+            }
+        }
+    }
+    out
+}
+
+priv fn check_keys(keys: bson.Document) fails { Error } {
+    if keys.is_empty() { fail .Invalid { field: "", rule: "one field or more in an index" } }
+    let seen: Vec<str> = []
+    for e in keys.entries() {
+        if seen.contains(e.key) { fail .Invalid { field: e.key.clone(), rule: "each field one time in an index" } }
+        seen.push(e.key.clone())
+    }
+}
+
+priv fn wanted(all: Vec<IndexDefinition>, keys: bson.Document) -> Option<IndexDefinition> from {} {
+    for d in all { if same_keys(d.keys, keys) { return .Some(d.clone()) } }
+    .None
+}
+
+priv fn has_index(stored: Vec<bson.Document>, keys: bson.Document) -> bool fails { Error } {
+    for d in stored {
+        let (_, found) = listed_index(d)?
+        if same_keys(found, keys) { return true }
+    }
+    false
+}
+
+/// The name and the fields of an index, as the server lists it.
+priv fn listed_index(d: bson.Document) -> (str, bson.Document) from {} fails { Error } {
+    try { (d.get<str>("name")?, d.get<bson.Document>("key")?) } catch {
+        e => fail .Store { message: "the server listed an index that typeo cannot read: $e" },
+    }
+}
+
+/// The order of the fields is a part of an index. The type of a direction is not: the shell stores
+/// 1 as a double.
+priv fn same_keys(a: bson.Document, b: bson.Document) -> bool {
+    let (x, y) = (a.entries(), b.entries())
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() {
+        if x[i].key != y[i].key || direction(x[i].value) != direction(y[i].value) { return false }
+    }
+    true
+}
+
+/// 0 for other kinds of index, such as `text`. No definition has this direction.
+priv fn direction(v: bson.Value) -> i64 {
+    match v {
+        .Double(x) => if x > 0.0 { 1 } else { -1 },
+        _ => match v.as_i64() {
+            .Some(n) => if n > 0 { 1 } else { -1 },
+            .None => 0,
+        },
+    }
+}
+
+/// An option that typeo does not know, such as `expireAfterSeconds`, makes the index different.
+priv fn same_options(w: IndexDefinition, stored: bson.Document) -> bool {
+    let (unique, sparse) = (false, false)
+    for e in stored.entries() {
+        match e.key {
+            "v" | "key" | "name" | "ns" | "background" => {},
+            "unique" => { unique = e.value == bson.Value.Bool(true) },
+            "sparse" => { sparse = e.value == bson.Value.Bool(true) },
+            _ => return false,
+        }
+    }
+    unique == w.unique && sparse == w.sparse
+}
+
+/// The name that MongoDB gives, such as `name_1_stock_-1`.
+priv fn index_name(keys: bson.Document) -> str {
+    std.text.join([ "${e.key}_${direction(e.value)}" for e in keys.entries() ], "_")
+}
+
+// Called by the code that `@derive(typeo.Model)` writes. Not for direct use.
+
+pub fn Spec.derived<M: Model>(indexes: Vec<IndexDefinition>) -> Spec from {} {
+    Spec { collection: Model.collection<M>(), indexes: indexes.clone() }
+}
+
+/// `kind` is `index`, `unique`, or `unique_optional`. The last one is sparse: if not, MongoDB would
+/// refuse a second document that does not have the field.
+pub fn IndexDefinition.derived(field: str, kind: str) -> IndexDefinition from {} {
+    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: kind != "index", sparse: kind == "unique_optional" }
+}

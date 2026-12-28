@@ -1,0 +1,19 @@
+// error: `min` on `RuledPart.n` has no effect in a nested struct
+namespace cases
+
+@derive(typeo.Nested)
+pub struct RuledPart {
+    @typeo.Model(min: 0)
+    pub n: i64,
+}
+
+@derive(typeo.Nested)
+pub struct RuledBox { pub parts: Vec<RuledPart> }
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct NestedRule {
+    @typeo.Model(id)
+    pub id: i64,
+    pub box: Option<RuledBox>,
+}

@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn nested_field_alone() -> typeo.Filter<Item> from {} { Size.fields().width.eq(5) }

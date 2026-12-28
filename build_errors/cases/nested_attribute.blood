@@ -1,0 +1,8 @@
+// error: unknown attribute key min
+namespace cases
+
+@derive(typeo.Nested)
+pub struct NestedAttribute {
+    @typeo.Nested(min: 0)
+    pub n: i64,
+}

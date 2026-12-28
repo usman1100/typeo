@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn nested_wrong_struct() -> typeo.Filter<Item> from {} { Item.fields().size.at(Color.fields().name).eq("red") }

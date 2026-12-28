@@ -1,0 +1,11 @@
+// error: remove `index`
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct UniqueAndIndex {
+    @typeo.Model(id)
+    pub id: i64,
+    @typeo.Model(unique, index)
+    pub name: str,
+}

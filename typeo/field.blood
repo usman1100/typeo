@@ -61,7 +61,24 @@ pub fn Field.is_missing<M, V>(f: Field<M, V>) -> Filter<M> from {} {
     Filter { query: bson.doc().with(f.path, bson.doc().with(r"$exists", false)) }
 }
 
-/// One part of a sort.
+/// A field of a nested document: `f.address.at(a.city)`, where `a` is `Address.fields()`.
+///
+/// If a document does not have the nested document, an update such as `.inc()` on this field makes
+/// one with only this field. Put `f.address.is_missing().not()` in the filter of that update.
+pub fn Field.at<M, N, V>(f: Field<M, N>, inner: Field<N, V>) -> Field<M, V> from {} { Field { path: "${f.path}.${inner.path}" } }
+
+/// The array has an element that is equal to `value`.
+pub fn Field.has<M, E: bson.Encode>(f: Field<M, Vec<E>>, value: E) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$elemMatch", bson.doc().with(r"$eq", value))) }
+}
+
+/// One element of the array matches all of `filter`. Two separate conditions could match two
+/// different elements.
+pub fn Field.any<M, E>(f: Field<M, Vec<E>>, filter: Filter<E>) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$elemMatch", filter.query)) }
+}
+
+/// One part of a sort or of an index.
 @derive(Eq, Show)
 pub struct Order<M> {
     priv path: str,

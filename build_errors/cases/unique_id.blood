@@ -1,0 +1,9 @@
+// error: the ID always has a unique index
+namespace cases
+
+@derive(typeo.Model)
+@typeo.Model(collection: "x")
+pub struct UniqueId {
+    @typeo.Model(id, unique)
+    pub id: i64,
+}

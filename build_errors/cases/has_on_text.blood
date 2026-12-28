@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn has_on_text() -> typeo.Filter<Item> from {} { Item.fields().name.has("x") }

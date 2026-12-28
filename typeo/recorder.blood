@@ -9,11 +9,14 @@ pub enum Command {
     Insert(InsertCommand),
     Update(UpdateCommand),
     Delete(DeleteCommand),
+    Aggregate(AggregateCommand),
+    ListIndexes(str),
+    CreateIndex(IndexCommand),
 }
 
 /// An answer that a test prepares for the [[Recorder]].
 pub enum Reply {
-    /// For `find`.
+    /// For `find`, `aggregate` and `list_indexes`.
     Documents(Vec<bson.Document>),
     /// For `count`, and the number of deleted documents for `delete`.
     Count(u64),
@@ -21,6 +24,8 @@ pub enum Reply {
     Inserted,
     /// For `update`.
     Updated(UpdateCounts),
+    /// For `create_index`.
+    IndexCreated,
     /// The next command fails, whatever it is.
     Failure(StoreError),
 }
@@ -96,6 +101,20 @@ pub layer Recorder: Store, RecorderControl {
     fn delete(c: DeleteCommand) -> u64 fails { StoreError } {
         let .Count(n) = answer(state, .Delete(c.clone()))? else { fail wrong_answer() }
         n
+    }
+
+    fn aggregate(c: AggregateCommand) -> Vec<bson.Document> fails { StoreError } {
+        let .Documents(documents) = answer(state, .Aggregate(c.clone()))? else { fail wrong_answer() }
+        documents
+    }
+
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { StoreError } {
+        let .Documents(documents) = answer(state, .ListIndexes(collection.clone()))? else { fail wrong_answer() }
+        documents
+    }
+
+    fn create_index(c: IndexCommand) fails { StoreError } {
+        if !(answer(state, .CreateIndex(c.clone()))? is .IndexCreated) { fail wrong_answer() }
     }
 
     fn reply(answer: Reply) { state.with { mut s => s.replies.push(answer.clone()) } }

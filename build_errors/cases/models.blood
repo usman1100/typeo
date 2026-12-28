@@ -5,6 +5,12 @@ namespace cases
 @derive(bson.Model)
 pub enum Grade { New, Used }
 
+@derive(typeo.Nested)
+pub struct Size { pub width: i64 }
+
+@derive(typeo.Nested)
+pub struct Color { pub name: str }
+
 @derive(typeo.Model)
 @typeo.Model(collection: "items")
 pub struct Item {
@@ -14,6 +20,8 @@ pub struct Item {
     pub grade: Grade,
     pub stock: i64 = 0,
     pub note: Option<str>,
+    pub size: Size = Size { width: 1 },
+    pub parts: Vec<Size> = [],
 }
 
 @derive(typeo.Model)

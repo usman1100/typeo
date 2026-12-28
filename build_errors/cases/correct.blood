@@ -14,3 +14,10 @@ pub fn correct_writes(id: typeo.Id<Item>) -> u64 needs { typeo.Store } fails { t
     let changed = Item.update_one(f.id.eq(id)).set(.{ name: .Set("Nut"), note: .Clear }).inc(f.stock, 1).run()?
     changed.matched + Item.delete_many(f.id.eq(made.id)).run()?
 }
+
+pub fn correct_collection() -> typeo.SyncReport from {} needs { typeo.Store } fails { typeo.Error } {
+    let (f, s) = (Item.fields(), Size.fields())
+    let wide = f.size.at(s.width).gt(5).or(f.parts.any(s.width.gt(5))).or(f.parts.has(Size { width: 1 }))
+    Item.find(wide).all_checked()?
+    typeo.sync_indexes([Item.spec(), Order.spec(), typeo.index([f.name.asc(), f.size.at(s.width).desc()])])?
+}

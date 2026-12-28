@@ -46,6 +46,23 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
         let items = db.collection(c.collection)
         try { if c.many { items.delete_many(c.filter)? } else { items.delete_one(c.filter)? } } catch { e => fail store_error(e) }
     }
+
+    fn aggregate(c: typeo.AggregateCommand) -> Vec<bson.Document> fails { typeo.StoreError } {
+        let items = db.collection(c.collection)
+        try { items.aggregate(c.pipeline)?.all<bson.Document>()? } catch { e => fail store_error(e) }
+    }
+
+    fn list_indexes(collection: str) -> Vec<bson.Document> fails { typeo.StoreError } {
+        try { db.collection(collection).list_indexes()? } catch {
+            // NamespaceNotFound: the collection does not exist yet.
+            e => if e.code() == .Some(26) { [] } else { fail store_error(e) },
+        }
+    }
+
+    fn create_index(c: typeo.IndexCommand) fails { typeo.StoreError } {
+        let more = if c.sparse { bson.doc().with("sparse", true) } else { bson.doc() }
+        try { let _ = db.collection(c.collection).create_index(c.keys, mongo.IndexOptions { unique: c.unique, more })? } catch { e => fail store_error(e) }
+    }
 }
 
 priv fn new_ids() -> std.sync.Mutex<bson.ObjectIdGenerator> needs { std.sys.Random } fails { typeo.StoreError } {

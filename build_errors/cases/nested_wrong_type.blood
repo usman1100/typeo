@@ -1,0 +1,4 @@
+// error: found `str`
+namespace cases
+
+pub fn nested_wrong_type() -> typeo.Filter<Item> from {} { Item.fields().size.at(Size.fields().width).eq("5") }

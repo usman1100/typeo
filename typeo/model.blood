@@ -7,6 +7,10 @@ pub struct ModelAttrs {
     pub collection: str = "",
     /// On one field: store it as `_id`.
     pub id: bool = false,
+    /// On a field: an index that refuses a second document with the same value.
+    pub unique: bool = false,
+    /// On a field: an index that makes a search faster.
+    pub index: bool = false,
     /// On a number: the smallest value that a write accepts.
     pub min: i64 = 0,
     /// On a number: the largest value that a write accepts.
@@ -38,6 +42,7 @@ pub struct ModelAttrs {
 /// - `Item.New`: the values for `Item.insert(new)`. A field with a default can be left out, and so
 ///   can an `Id`, which typeo then makes. If the default is not a literal, the type is an `Option`.
 /// - `Item.Patch`: the changes for `.set(patch)`, without the ID.
+/// - `Item.spec()`: the indexes of the model, for `typeo.sync_indexes`.
 /// - `Item.find`, `Item.update_one`, `Item.update_many`, `Item.delete_one` and `Item.delete_many`:
 ///   each needs a filter. Use `typeo.every()` to select all documents.
 ///
@@ -53,6 +58,7 @@ pub struct ModelAttrs {
         "struct {T}.New",
         "struct {T}.Patch",
         "fn {T}.fields",
+        "fn {T}.spec",
         "fn {T}.find",
         "fn {T}.insert",
         "fn {T}.update_one",
@@ -69,6 +75,7 @@ pub struct ModelAttrs {
         typeo.Field, typeo.Filter, typeo.Find, typeo.find,
         typeo.Insert, typeo.insert, typeo.Update, typeo.update, typeo.Delete, typeo.delete,
         typeo.Change, typeo.OptionalChange, typeo.Patch, typeo.Rule.derived,
+        typeo.Spec, typeo.Spec.derived, typeo.IndexDefinition.derived,
         typeo.FieldChange.derived, typeo.FieldChange.derived_optional,
         typeo.Field.derived, typeo.internal.open, typeo.internal.put, typeo.internal.put_option,
         typeo.internal.close, typeo.internal.check, typeo.internal.has, typeo.internal.take,
@@ -82,3 +89,27 @@ pub trait Model {
     /// Checks the refined types of the fields that the document `v` has.
     fn check_refined(v: bson.Value) fails { bson.Error };
 }
+
+/// A struct that is stored in a field of a model, or in an array of a model.
+///
+/// ```blood
+/// @derive(typeo.Nested)
+/// struct Address { city: str, zip: Option<str> }
+///
+/// let (f, a) = (Customer.fields(), Address.fields())
+/// Customer.find(f.address.at(a.city).eq("Lahore"))
+/// ```
+///
+/// The derive makes `Address.fields()` and the BSON mapping, with the same rules as [[Model]] for
+/// defaults and optional fields. It has no attributes: to check a value, use a refined type.
+@deriver(
+    typeo.derive_nested,
+    outputs: ["default", "struct {T}.Fields", "fn {T}.fields", "impl bson.Encode for {T}", "impl bson.Decode for {T}"],
+    uses: [
+        bson.Encode, bson.Decode, bson.Document, std.Option, typeo.Field, typeo.Field.derived,
+        typeo.internal.open, typeo.internal.put, typeo.internal.put_option, typeo.internal.close,
+        typeo.internal.check, typeo.internal.has, typeo.internal.take, typeo.internal.take_or_keep,
+        typeo.internal.broken,
+    ],
+)
+pub trait Nested {}

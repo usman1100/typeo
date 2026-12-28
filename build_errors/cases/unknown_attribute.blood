@@ -1,4 +1,4 @@
-// error: index
+// error: unknown attribute key indexed
 namespace cases
 
 @derive(typeo.Model)
@@ -6,6 +6,6 @@ namespace cases
 pub struct UnknownAttribute {
     @typeo.Model(id)
     pub id: i64,
-    @typeo.Model(index)
+    @typeo.Model(indexed)
     pub name: str,
 }

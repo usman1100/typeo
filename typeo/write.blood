@@ -112,13 +112,18 @@ priv fn Update.report<M, P>(mut u: Update<M, P>, field: str, rule: str) {
     if u.problem is .None { u.problem = .Some(.Invalid { field: field.clone(), rule: rule.clone() }) }
 }
 
-/// Reports a second change to the same field. MongoDB would refuse it.
+/// Reports a second change to the same field, or to a field and its nested field. MongoDB would
+/// refuse it.
 priv fn Update.claim<M, P>(mut u: Update<M, P>, field: str) {
-    let replaced = u.sets.contains(field) || u.unsets.contains(field) || u.incs.contains(field)
-    if replaced || u.pushes.contains(field) || u.pulls.contains(field) || u.adds.contains(field) {
-        u.report(field, "one change for each field in an update")
+    let again = false
+    for d in [u.sets.clone(), u.unsets.clone(), u.incs.clone(), u.pushes.clone(), u.pulls.clone(), u.adds.clone()] {
+        for e in d.entries() { if overlap(e.key, field) { again = true } }
     }
+    if again { u.report(field, "one change for each field in an update") }
+    if overlap("_id", field) { u.report(field, "the ID of a document cannot change") }
 }
+
+priv fn overlap(a: str, b: str) -> bool { a == b || a.starts_with("$b.") || b.starts_with("$a.") }
 
 /// Changes the fields that `patch` gives. The other fields stay the same.
 pub fn Update.set<M, P: Patch>(move u: Update<M, P>, patch: P) -> Update<M, P> {
@@ -144,7 +149,6 @@ pub fn Update.set<M, P: Patch>(move u: Update<M, P>, patch: P) -> Update<M, P> {
 /// limit in the filter: `f.stock.gte(2)` before `.inc(f.stock, -2)`.
 pub fn Update.inc<M, P, V: bson.Encode + Number>(move u: Update<M, P>, field: Field<M, V>, by: V) -> Update<M, P> {
     u.claim(field.path)
-    if field.path == "_id" { u.report("_id", "the ID of a document cannot change") }
     u.incs.insert(field.path, by)
     u
 }

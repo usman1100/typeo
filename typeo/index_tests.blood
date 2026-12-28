@@ -1,0 +1,93 @@
+/// Index synchronization, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Model)
+@typeo.Model(collection: "products")
+struct Product {
+    @typeo.Model(id)
+    id: typeo.Id<Product>,
+    @typeo.Model(unique)
+    sku: str,
+    @typeo.Model(index)
+    name: str,
+    @typeo.Model(unique)
+    barcode: Option<str>,
+    stock: i64 = 0,
+}
+
+/// An index as the server lists it.
+priv fn listed(name: str, keys: bson.Document) -> bson.Document from {} { bson.doc().with("v", 2i32).with("key", keys).with("name", name) }
+
+priv fn primary() -> bson.Document { listed("_id_", bson.doc().with("_id", 1i32)) }
+
+priv fn named(name: str) -> typeo.IndexName { typeo.IndexName { collection: "products", name: name.clone() } }
+
+/// The commands that made an index.
+priv fn made() -> Vec<typeo.IndexCommand> needs { typeo.RecorderControl } {
+    let out: Vec<typeo.IndexCommand> = []
+    for c in typeo.RecorderControl.sent() { if c is .CreateIndex(i) { out.push(i.clone()) } }
+    out
+}
+
+test "sync makes the missing indexes" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([]))
+        for _i in 0..4 { typeo.RecorderControl.reply(.IndexCreated) }
+        let f = Product.fields()
+        let r = typeo.sync_indexes([Product.spec(), typeo.index([f.name.asc(), f.stock.desc()])])?
+        assert r.created == [named("sku_1"), named("name_1"), named("barcode_1"), named("name_1_stock_-1")]
+        assert r.different.is_empty() && r.unknown.is_empty()
+        let all = made()
+        assert [(i.unique, i.sparse) for i in all] == [(true, false), (false, false), (true, true), (false, false)]
+        assert all[3].keys.to_json() == r#"{"name":1,"stock":-1}"#
+    }
+}
+
+test "sync reports the other indexes and does not touch them" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([
+            primary(),
+            // The shell stores the direction as a double.
+            listed("sku_1", bson.doc().with("sku", 1.0f64)).with("unique", true),
+            listed("by_name", bson.doc().with("name", 1i32)).with("expireAfterSeconds", 5i32),
+            listed("barcode_1", bson.doc().with("barcode", 1i32)).with("unique", true),
+            listed("stock_-1", bson.doc().with("stock", -1i32)),
+            listed("search", bson.doc().with("_fts", "text").with("_ftsx", 1i32)),
+        ]))
+        let r = typeo.sync_indexes([Product.spec()])?
+        assert r.created.is_empty()
+        assert r.different == [named("by_name"), named("barcode_1")]
+        assert r.unknown == [named("stock_-1"), named("search")]
+        assert typeo.RecorderControl.sent() == [.ListIndexes("products")]
+    }
+}
+
+test "the order and the direction of the fields make a different index" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([primary(), listed("a", bson.doc().with("name", 1i32).with("stock", 1i32))]))
+        typeo.RecorderControl.reply(.IndexCreated)
+        let f = Product.fields()
+        let r = typeo.sync_indexes([typeo.unique_index([f.stock.asc(), f.name.asc()])])?
+        assert r.created == [named("stock_1_name_1")] && r.unknown == [named("a")]
+        assert made()[0].unique
+    }
+}
+
+test "a wrong list of indexes sends nothing" {
+    provide { typeo.Recorder } {
+        let f = Product.fields()
+        let none: Vec<typeo.Order<Product>> = []
+        assert (try typeo.sync_indexes([typeo.index(none)])) is .Err(.Invalid { .. })
+        assert (try typeo.sync_indexes([typeo.index([f.name.asc(), f.name.desc()])])) is .Err(.Invalid { field, .. }) && field == "name"
+        assert (try typeo.sync_indexes([Product.spec(), typeo.index([f.sku.asc()])])) is .Err(.Invalid { field, .. }) && field == "sku_1"
+        assert typeo.RecorderControl.sent().is_empty()
+    }
+}
+
+test "the same index two times is one index" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([]))
+        for _i in 0..3 { typeo.RecorderControl.reply(.IndexCreated) }
+        assert typeo.sync_indexes([Product.spec(), Product.spec()])?.created.len() == 3
+    }
+}

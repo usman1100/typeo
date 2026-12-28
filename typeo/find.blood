@@ -46,14 +46,49 @@ priv fn fetch<M: Model>(q: Find<M>, limit: u64) -> Vec<bson.Document> needs { St
     try { Store.find(c)? } catch { e => fail from_store(e) }
 }
 
-/// The documents that match. Without a limit, it fails with [[Error.TooMany]] if more than
-/// [[MAX_WITHOUT_LIMIT]] documents match.
-pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs { Store } fails { Error } {
+priv fn fetch_all<M: Model>(q: Find<M>) -> Vec<bson.Document> needs { Store } fails { Error } {
     if q.maximum == .Some(0) { return [] }
     let documents = fetch(q, q.maximum ?? (MAX_WITHOUT_LIMIT + 1))?
     if q.maximum is .None && documents.len() > MAX_WITHOUT_LIMIT { fail .TooMany { limit: MAX_WITHOUT_LIMIT } }
+    documents
+}
+
+/// The documents that match. One document that does not fit the struct stops it with
+/// [[Error.BadDocument]]: see [[Find.all_checked]]. Without a limit, it fails with [[Error.TooMany]] if more than
+/// [[MAX_WITHOUT_LIMIT]] documents match.
+pub fn Find.all<M: Model + bson.Decode>(q: Find<M>) -> Vec<M> from {} needs { Store } fails { Error } {
+    let documents = fetch_all(q)?
     let out: Vec<M> = Vec.with_capacity(documents.len())
     for d in documents { out.push(read_document<M>(d)?) }
+    out
+}
+
+/// The result of [[Find.all_checked]].
+pub struct Checked<M> {
+    pub good: Vec<M>,
+    pub bad: Vec<BadDocument>,
+}
+
+/// A stored document that does not fit its struct.
+@derive(Eq, Show)
+pub struct BadDocument {
+    /// The `_id` as text.
+    pub id: str,
+    /// The field that is wrong, such as `address.city`.
+    pub path: str,
+    pub problem: str,
+}
+
+/// As [[Find.all]], but it reports the bad documents and does not stop. A report has the first
+/// problem of each document. Use it to repair old documents.
+pub fn Find.all_checked<M: Model + bson.Decode>(q: Find<M>) -> Checked<M> from {} needs { Store } fails { Error } {
+    let out: Checked<M> = Checked { good: [], bad: [] }
+    for d in fetch_all(q)? {
+        match move (try bson.from_document<M>(d)) {
+            .Ok(good) => out.good.push(good),
+            .Err(e) => out.bad.push(BadDocument { id: id_text(d), path: e.path(), problem: "$e" }),
+        }
+    }
     out
 }
 

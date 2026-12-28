@@ -1,0 +1,111 @@
+/// Nested structs, arrays, old documents and raw aggregations, against the recorder.
+namespace typeo.tests
+
+@derive(typeo.Nested, Eq, Show)
+struct Address {
+    city: str,
+    zip: Option<str>,
+    floor: i64 = 0,
+    door: Stock = Stock(1),
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Order {
+    sku: str,
+    pieces: i64,
+    from: Option<Address>,
+}
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "customers")
+struct Customer {
+    @typeo.Model(id)
+    id: i64,
+    address: Address,
+    tags: Vec<str> = [],
+    orders: Vec<Order> = [],
+}
+
+priv fn json(f: typeo.Filter<Customer>) -> str { f.document().to_json() }
+
+test "a nested field has the joined path" {
+    let (f, a, o) = (Customer.fields(), Address.fields(), Order.fields())
+    assert json(f.address.at(a.city).eq("Lahore")) == r#"{"address.city":{"$eq":"Lahore"}}"#
+    assert json(f.address.at(a.zip).is_missing()) == r#"{"address.zip":{"$exists":false}}"#
+    assert o.from.at(a.city).path() == "from.city"
+}
+
+test "array filters" {
+    let (f, o) = (Customer.fields(), Order.fields())
+    assert json(f.tags.has("vip")) == r#"{"tags":{"$elemMatch":{"$eq":"vip"}}}"#
+    let big = o.sku.eq("B-10").and(o.pieces.gt(5))
+    assert json(f.orders.any(big)) == r#"{"orders":{"$elemMatch":{"$and":[{"sku":{"$eq":"B-10"}},{"pieces":{"$gt":5}}]}}}"#
+}
+
+test "a nested struct survives a write and a read" {
+    let home = Address { city: "Lahore", zip: .Some("54000"), floor: 2, door: Stock(3) }
+    let orders: Vec<Order> = [Order { sku: "B-10", pieces: 2, from: .Some(home.clone()) }, Order { sku: "N-1", pieces: 1, from: .None }]
+    let c = Customer { id: 1, address: home, tags: ["vip"], orders }
+    assert bson.from_document<Customer>(bson.to_document(c)?)? == c
+    // Defaults and optional fields have the same rules as in a model.
+    let old = bson.doc().with("_id", 1i64).with("address", bson.doc().with("city", "Lahore").with("street", "unknown"))
+    let read = bson.from_document<Customer>(old)?
+    assert read.address == Address { city: "Lahore", zip: .None, floor: 0, door: Stock(1) }
+}
+
+test "all_checked separates the good documents from the bad documents" {
+    provide { typeo.Recorder } {
+        let city = bson.doc().with("city", "Lahore")
+        let good = bson.doc().with("_id", 1i64).with("address", city)
+        let broken_orders: Vec<bson.Document> = [bson.doc().with("sku", "B-10")]
+        let documents: Vec<bson.Document> = [
+            good,
+            bson.doc().with("_id", 2i64).with("address", bson.doc().with("city", 5i64)),
+            bson.doc().with("_id", 3i64),
+            bson.doc().with("_id", 4i64).with("address", bson.doc().with("city", "Lahore").with("door", -1i64)),
+            bson.doc().with("_id", 5i64).with("address", city).with("orders", broken_orders),
+            bson.doc().with("_id", "six").with("address", city),
+        ]
+        for _i in 0..2 { typeo.RecorderControl.reply(.Documents(documents.clone())) }
+        let every: typeo.Filter<Customer> = typeo.every()
+        let r = Customer.find(every).all_checked()?
+        assert [c.id for c in r.good] == [1]
+        assert ["${b.id} ${b.path}" for b in r.bad] == ["2 address.city", "3 address", "4 address.door", "5 orders.0.pieces", "six _id"]
+        assert (try Customer.find(every).all()) is .Err(.BadDocument { path, .. }) && path == "address.city"
+    }
+}
+
+test "all_checked keeps the limit of all" {
+    provide { typeo.Recorder } {
+        let many: Vec<bson.Document> = Vec.filled(typeo.MAX_WITHOUT_LIMIT + 1, bson.doc())
+        typeo.RecorderControl.reply(.Documents(many))
+        assert (try Customer.find(typeo.every()).all_checked()) is .Err(.TooMany { .. })
+        assert Customer.find(typeo.every()).limit(0).all_checked()?.bad.is_empty()
+    }
+}
+
+test "an update changes a nested field, but not together with its parent" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(counts(1))
+        let (f, a) = (Customer.fields(), Address.fields())
+        let all: typeo.Filter<Customer> = typeo.every()
+        let home = Address { city: "Lahore", zip: .None }
+        Customer.update_one(all).inc(f.address.at(a.floor), 1).run()?
+        assert typeo.RecorderControl.sent()[0] is .Update(c) && c.update.to_json() == r#"{"$inc":{"address.floor":1}}"#
+        assert (try Customer.update_one(all).set(.{ address: .Set(home.clone()) }).inc(f.address.at(a.floor), 1).run()) is .Err(.Invalid { field, .. }) && field == "address.floor"
+        assert (try Customer.update_one(all).inc(f.address.at(a.floor), 1).set(.{ address: .Set(home) }).run()) is .Err(.Invalid { field, .. }) && field == "address"
+        assert typeo.RecorderControl.sent().len() == 1
+    }
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Total { sku: str, pieces: i64 }
+
+test "a raw aggregation reads its result as a struct" {
+    provide { typeo.Recorder } {
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("sku", "B-10").with("pieces", 7i64)]))
+        let pipeline: Vec<bson.Document> = [bson.doc().with(r"$limit", 1i64)]
+        assert typeo.raw_aggregate<Customer, Total>(pipeline).all()? == [Total { sku: "B-10", pieces: 7 }]
+        assert typeo.RecorderControl.sent() == [.Aggregate(typeo.AggregateCommand { collection: "customers", pipeline })]
+    }
+}

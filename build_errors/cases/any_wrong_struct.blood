@@ -1,0 +1,4 @@
+// error: type_mismatch
+namespace cases
+
+pub fn any_wrong_struct() -> typeo.Filter<Item> from {} { Item.fields().parts.any(Color.fields().name.eq("red")) }

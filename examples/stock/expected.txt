@@ -4,3 +4,4 @@ Not enough bolts for 2
 Low stock:
   Bolt M6: 1
 Refused: stock must keep min 0
+Refused: the index sku_1 already has this value

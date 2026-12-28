@@ -1,0 +1,5 @@
+// error: typeo.Nested needs a struct
+namespace cases
+
+@derive(typeo.Nested)
+pub enum NestedEnum { A, B }

@@ -1,0 +1,20 @@
+/// Aggregations, which typeo cannot check. See also [[raw_filter]].
+namespace typeo
+
+/// An aggregation on the collection of `M` that gives an `R` for each document of its result.
+pub struct RawAggregate<M, R> {
+    priv pipeline: Vec<bson.Document>,
+}
+
+/// typeo does not check the stages, so never build them from a document that a user sent.
+/// `R` can be a struct with `@derive(typeo.Nested)`, or a `bson.Document`.
+pub fn raw_aggregate<M, R>(pipeline: Vec<bson.Document>) -> RawAggregate<M, R> from {} { RawAggregate { pipeline: pipeline.clone() } }
+
+/// Runs the aggregation. It has no maximum, so add a `$limit` stage if the result can be large.
+pub fn RawAggregate.all<M: Model, R: bson.Decode>(q: RawAggregate<M, R>) -> Vec<R> from {} needs { Store } fails { Error } {
+    let c = AggregateCommand { collection: Model.collection<M>(), pipeline: q.pipeline.clone() }
+    let documents = try { Store.aggregate(c)? } catch { e => fail from_store(e) }
+    let out: Vec<R> = Vec.with_capacity(documents.len())
+    for d in documents { out.push(read_document<R>(d)?) }
+    out
+}
