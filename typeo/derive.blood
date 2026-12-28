@@ -488,7 +488,18 @@ priv fn plan_nested(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let nested = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
     let (fields, fields_fn) = typed_fields(mut b, s, plan, nested)?
     let mapping = codec(mut b, s, plan, nested)?
-    let items: Vec<std.meta.Item> = [fields, fields_fn, .Impl { trait_def: s.trait_def, self_type: nested, fns: [] }]
+    let make_shape = std.meta.declared_use(s, "typeo.Shape.derived")?
+    let shapes: Vec<std.meta.Expr> = []
+    for p in plan {
+        let kind = if p.optional { "optional" } else if p.field.default is .Required { "necessary" } else { "default" }
+        shapes.push(quote { $make_shape($(p.key), $kind) })
+    }
+    let shape: std.meta.Expr = quote { [..$shapes] }
+    let items: Vec<std.meta.Item> = [
+        fields,
+        fields_fn,
+        .Impl { trait_def: s.trait_def, self_type: nested, fns: [std.meta.ImplFn { name: "shape", overflow: .Default, body: shape }] },
+    ]
     for m in mapping { items.push(m.clone()) }
     std.meta.items(b, items)
 }

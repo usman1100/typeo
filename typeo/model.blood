@@ -124,7 +124,10 @@ pub trait Model {
         bson.Encode, bson.Decode, bson.Document, std.Option, typeo.Field, typeo.Field.derived,
         typeo.internal.open, typeo.internal.put, typeo.internal.put_option, typeo.internal.close,
         typeo.internal.check, typeo.internal.has, typeo.internal.take, typeo.internal.take_or_keep,
-        typeo.internal.broken,
+        typeo.internal.broken, typeo.Shape.derived,
     ],
 )
-pub trait Nested {}
+pub trait Nested {
+    /// The fields of the struct.
+    fn shape() -> Vec<Shape> from {};
+}

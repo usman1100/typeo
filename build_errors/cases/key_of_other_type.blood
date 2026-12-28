@@ -1,0 +1,7 @@
+// error: type_mismatch
+namespace cases
+
+pub fn key_of_other_type() -> typeo.Group<Item, ItemTotal> from {} {
+    let (f, t) = (Item.fields(), ItemTotal.fields())
+    Item.find(typeo.every()).group([t.name.key(f.stock)])
+}

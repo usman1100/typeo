@@ -3,13 +3,14 @@
 > **Use typeo with test data only.** Blood, the driver and typeo are before version 1.0, and Blood's TLS has no security
 > audit. MongoDB Atlas needs TLS.
 
-typeo 0.5 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
+typeo 0.6 is made for Blood 0.0.25, and tested with MongoDB 7 and 8 on one server that is a replica set.
 
-## Not in version 0.5
+## Not in version 0.6
 
 | Missing | Use this |
 |---|---|
 | A filter by the fields of a document in a different collection | `typeo.raw_aggregate` with `$lookup` |
+| Totals for the elements of an array, or of only some documents in a group | `typeo.raw_aggregate` with `$unwind` or `$cond` |
 | Different writes in one command | `bulk_write` of the driver |
 | Patterns, and text without a difference between `A` and `a` | `typeo.raw_filter` with `$regex` |
 | Indexes for places on a map, hashed indexes and collations | `create_index` of the driver |

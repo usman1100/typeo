@@ -13,6 +13,7 @@ let items = Item.find(f.stock.lt(5)).sort(f.name.asc()).limit(20).all()?
 | `.all()` | All selected documents |
 | `.first()` | The first one, or `.None` |
 | `.count()` | The number of selected documents |
+| `.sum(f.stock)`, `.group([..])` and more | [Totals](totals.md) |
 | `.each { item => .. }` | Calls your code for each document. See [Many documents](#many-documents) |
 | `.all_checked()` | The good documents, and a report of the bad ones. See [Change a model](change-a-model.md) |
 

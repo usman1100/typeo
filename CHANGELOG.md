@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-12-28)
+
+- `.group([..])` on a read: sums, averages, counts, and smallest and largest values for each group. The build checks each field of
+  the result. See [Totals](docs/totals.md).
+- `.sum`, `.average`, `.smallest`, `.largest` and `.distinct` on a read.
+- `key_date`: groups for each hour, day, month or year, in a time zone.
+- Fixed: an aggregation that lost its connection gave `OutcomeUnknown`. Now it gives `Store`, if it has no `$out` or `$merge`.
+
+Changes that can stop your build:
+
+- `typeo.Nested` has the new operation `shape`. This is important only if you implement it without `@derive`.
+
 ## 0.5.0 (2026-12-28)
 
 - `typeo.load` and `typeo.load_keys`: the documents of many references in one command. See [References](docs/references.md).

@@ -1,0 +1,7 @@
+// error: Number
+namespace cases
+
+pub fn sum_of_text() -> typeo.Group<Item, ItemTotal> from {} {
+    let (f, t) = (Item.fields(), ItemTotal.fields())
+    Item.find(typeo.every()).group([t.pieces.sum(f.name)])
+}

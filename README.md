@@ -46,10 +46,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.5.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.5.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -147,6 +147,10 @@ Item.find(f.stock.gt(0)).each { item => pieces += item.stock }?
 let sales = Sale.find(typeo.every()).limit(50).all()?
 let items = typeo.load([ s.item for s in sales ])?
 
+// Totals for each group, with a checked type for each field of the result.
+let t = GradeStock.fields()
+let totals = Item.find(f.stock.gt(0)).group([t.grade.key(f.grade), t.pieces.sum(f.stock), t.items.count()]).all()?
+
 // Search for words, with the best ones first.
 let found = Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
 
@@ -165,7 +169,7 @@ let report = typeo.sync_indexes([Item.spec(), typeo.index([f.grade.asc(), f.stoc
 ## Documentation
 
 - [Tutorial](docs/tutorial.md): build and test a small program.
-- Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [references](docs/references.md), [indexes](docs/indexes.md),
+- Guides: [models](docs/models.md), [read](docs/read.md), [write](docs/write.md), [totals](docs/totals.md), [references](docs/references.md), [indexes](docs/indexes.md),
   [change a model](docs/change-a-model.md), [transactions](docs/transactions.md), [errors](docs/errors.md),
   [tests](docs/tests.md), [raw BSON](docs/raw.md).
 - [Reference](docs/reference.md), [how it works](docs/how-it-works.md) and [limits](docs/limits.md).

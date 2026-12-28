@@ -9,6 +9,7 @@ Each public item of `typeo` and `typeo.mongo`. The guides in [this folder](READM
 - **Fields:** [`Field`](#field), [`Ordered`](#ordered), [`Field.path`](#field-path), [`Field.eq`](#field-eq), [`Field.ne`](#field-ne), [`Field.lt`](#field-lt), [`Field.lte`](#field-lte), [`Field.gt`](#field-gt), [`Field.gte`](#field-gte), [`Field.one_of`](#field-one-of), [`Field.is_missing`](#field-is-missing), [`Field.at`](#field-at), [`Field.has`](#field-has), [`Field.any`](#field-any), [`Field.starts_with`](#field-starts-with), [`Field.contains`](#field-contains), [`Order`](#order), [`Field.asc`](#field-asc), [`Field.desc`](#field-desc)
 - **Filters:** [`Filter`](#filter), [`Filter.document`](#filter-document), [`Filter.and`](#filter-and), [`Filter.or`](#filter-or), [`Filter.not`](#filter-not), [`every`](#every-fn), [`text_search`](#text-search-fn), [`raw_filter`](#raw-filter-fn)
 - **Reads:** [`MAX_WITHOUT_LIMIT`](#max-without-limit), [`Find`](#find), [`find`](#find-fn), [`Find.sort`](#find-sort), [`Find.sort_by_score`](#find-sort-by-score), [`Find.skip`](#find-skip), [`Find.limit`](#find-limit), [`Find.all`](#find-all), [`Checked`](#checked), [`BadDocument`](#baddocument), [`Find.all_checked`](#find-all-checked), [`Find.each`](#find-each), [`Find.first`](#find-first), [`Find.count`](#find-count), [`Part`](#part), [`find_part`](#find-part-fn)
+- **Totals:** [`Column`](#column), [`Period`](#period), [`Field.key`](#field-key), [`Field.key_date`](#field-key-date), [`Field.sum`](#field-sum), [`Field.average`](#field-average), [`Field.smallest`](#field-smallest), [`Field.largest`](#field-largest), [`Field.count`](#field-count), [`Group`](#group), [`Find.group`](#find-group), [`Group.having`](#group-having), [`Group.sort`](#group-sort), [`Group.limit`](#group-limit), [`Group.all`](#group-all), [`Group.first`](#group-first), [`Find.sum`](#find-sum), [`Find.average`](#find-average), [`Find.smallest`](#find-smallest), [`Find.largest`](#find-largest), [`Find.distinct`](#find-distinct), [`Shape`](#shape)
 - **References:** [`Loaded`](#loaded), [`Loaded.get`](#loaded-get), [`Loaded.len`](#loaded-len), [`Loaded.missing`](#loaded-missing), [`load`](#load-fn), [`load_keys`](#load-keys-fn), [`Find.load`](#find-load), [`Find.load_keys`](#find-load-keys)
 - **Writes:** [`Insert`](#insert), [`insert`](#insert-fn), [`Insert.run`](#insert-run), [`InsertMany`](#insertmany), [`insert_many`](#insert-many-fn), [`InsertMany.run`](#insertmany-run), [`Change`](#change), [`OptionalChange`](#optionalchange), [`FieldChange`](#fieldchange), [`Patch`](#patch), [`Number`](#number), [`Update`](#update), [`update`](#update-fn), [`Update.set`](#update-set), [`Update.inc`](#update-inc), [`Update.push`](#update-push), [`Update.add_to_set`](#update-add-to-set), [`Update.pull`](#update-pull), [`Update.run`](#update-run), [`Update.run_and_get`](#update-run-and-get), [`FindAndUpdate`](#findandupdate), [`find_and_update`](#find-and-update-fn), [`FindAndUpdate.sort`](#findandupdate-sort), [`FindAndUpdate.set`](#findandupdate-set), [`FindAndUpdate.inc`](#findandupdate-inc), [`FindAndUpdate.push`](#findandupdate-push), [`FindAndUpdate.add_to_set`](#findandupdate-add-to-set), [`FindAndUpdate.pull`](#findandupdate-pull), [`FindAndUpdate.run`](#findandupdate-run), [`FindAndUpdate.run_before`](#findandupdate-run-before), [`Delete`](#delete), [`delete`](#delete-fn), [`Delete.run`](#delete-run), [`FindAndDelete`](#findanddelete), [`find_and_delete`](#find-and-delete-fn), [`FindAndDelete.sort`](#findanddelete-sort), [`FindAndDelete.run`](#findanddelete-run), [`upsert`](#upsert-fn)
 - **Rules:** [`Rule`](#rule), [`Limit`](#limit)
@@ -106,7 +107,10 @@ A refined field has its base type in `Item.New` and `Item.Patch`, so a bad value
 ### `Nested`
 
 ```blood reference
-pub trait Nested {}
+pub trait Nested {
+    /// The fields of the struct.
+    fn shape() -> Vec<Shape> from {};
+}
 ```
 
 A struct that is stored in a field of a model, or in an array of a model.
@@ -704,6 +708,263 @@ pub fn find_part<M: Model, R: Part>(filter: Filter<M>) -> Find<M, R> from {}
 ```
 
 Starts a read of only the fields of `R`. `ItemName.find(filter)` calls this.
+
+## Totals
+
+<a id="column"></a>
+
+### `Column`
+
+```blood reference
+pub struct Column<M, R> {
+    // private fields
+}
+```
+
+One field of a result `R`, and how MongoDB calculates it from documents of model `M`.
+
+<a id="period"></a>
+
+### `Period`
+
+```blood reference
+pub enum Period { Hour, Day, Month, Year }
+```
+
+A part of a date, for [`Field.key_date`](#field-key-date).
+
+<a id="field-key"></a>
+
+### `Field.key`
+
+```blood reference
+pub fn Field.key<R, M, V>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {}
+```
+
+Makes one group for each different value of `source`: `t.grade.key(f.grade)`. With two keys, there is one
+group for each pair.
+
+A document without the field goes to a group without a value. If this is possible, make the field in the
+result optional. If not, the read fails with [`Error.BadDocument`](#error).
+
+<a id="field-key-date"></a>
+
+### `Field.key_date`
+
+```blood reference
+pub fn Field.key_date<R, M, V: Date, W: Date>(target: Field<R, V>, source: Field<M, W>, period: Period, zone: str = "UTC") -> Column<M, R> from {}
+```
+
+Makes one group for each hour, day, month or year of a date: `t.day.key_date(f.sold_at, .Day)`. The value is
+the start of the period in the time zone `zone`, such as `"Asia/Karachi"`.
+
+<a id="field-sum"></a>
+
+### `Field.sum`
+
+```blood reference
+pub fn Field.sum<R, M, V: Number, W: Number>(target: Field<R, V>, source: Field<M, W>) -> Column<M, R> from {}
+```
+
+The sum of a number: `t.pieces.sum(f.stock)`. It is 0 if no document has the field.
+
+<a id="field-average"></a>
+
+### `Field.average`
+
+```blood reference
+pub fn Field.average<R, M, W: Number>(target: Field<R, f64>, source: Field<M, W>) -> Column<M, R> from {}
+```
+
+The average of a number. The field in the result must be optional, because a group can have no number.
+
+<a id="field-smallest"></a>
+
+### `Field.smallest`
+
+```blood reference
+pub fn Field.smallest<R, M, V: Ordered>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {}
+```
+
+The smallest value. The field in the result must be optional, because a group can have no value.
+
+<a id="field-largest"></a>
+
+### `Field.largest`
+
+```blood reference
+pub fn Field.largest<R, M, V: Ordered>(target: Field<R, V>, source: Field<M, V>) -> Column<M, R> from {}
+```
+
+The largest value. The field in the result must be optional, because a group can have no value.
+
+<a id="field-count"></a>
+
+### `Field.count`
+
+```blood reference
+pub fn Field.count<R, M, V: Number>(target: Field<R, V>) -> Column<M, R> from {}
+```
+
+The number of documents in the group: `t.items.count()`.
+
+<a id="group"></a>
+
+### `Group`
+
+```blood reference
+pub struct Group<M, R> {
+    // private fields
+}
+```
+
+A read that gives one `R` for each group of documents.
+
+<a id="find-group"></a>
+
+### `Find.group`
+
+```blood reference
+pub fn Find.group<M, R>(q: Find<M, M>, columns: [Column<M, R>]) -> Group<M, R> from {}
+```
+
+Puts the documents of a read in groups. `R` is a struct with `@derive(typeo.Nested)`.
+
+```blood
+@derive(typeo.Nested)
+struct GradeTotal { grade: Grade, pieces: i64, items: u64 }
+
+let (f, t) = (Item.fields(), GradeTotal.fields())
+let totals = Item.find(f.stock.gt(0))
+    .group([t.grade.key(f.grade), t.pieces.sum(f.stock), t.items.count()])
+    .sort(t.pieces.desc())
+    .all()?
+```
+
+Without a key, all documents are one group. A sort, a skip or a limit before `group` selects the
+documents, and one after it selects the groups.
+
+<a id="group-having"></a>
+
+### `Group.having`
+
+```blood reference
+pub fn Group.having<M, R>(move g: Group<M, R>, filter: Filter<R>) -> Group<M, R>
+```
+
+Keeps only the groups that match: `.having(t.pieces.gt(100))`. A second call adds a condition.
+
+<a id="group-sort"></a>
+
+### `Group.sort`
+
+```blood reference
+pub fn Group.sort<M, R>(move g: Group<M, R>, order: Order<R>) -> Group<M, R>
+```
+
+Adds a sort by a field of the result. The next call applies to groups that are equal in this one.
+
+<a id="group-limit"></a>
+
+### `Group.limit`
+
+```blood reference
+pub fn Group.limit<M, R>(move g: Group<M, R>, n: u64) -> Group<M, R>
+```
+
+Returns `n` groups or less. 0 returns no groups and sends nothing.
+
+<a id="group-all"></a>
+
+### `Group.all`
+
+```blood reference
+pub fn Group.all<M: Model, R: Nested + bson.Decode>(g: Group<M, R>) -> Vec<R> from {} needs
+```
+
+The groups. Without a limit, it fails with [`Error.TooMany`](#error) if there are more than
+[`MAX_WITHOUT_LIMIT`](#max-without-limit). No documents make no groups, also without a key.
+
+It fails with [`Error.Invalid`](#error) if a necessary field of `R` has no column.
+
+<a id="group-first"></a>
+
+### `Group.first`
+
+```blood reference
+pub fn Group.first<M: Model, R: Nested + bson.Decode>(g: Group<M, R>) -> Option<R> from {} needs
+```
+
+The first group. Use it with a sort, or if there is no key.
+
+<a id="find-sum"></a>
+
+### `Find.sum`
+
+```blood reference
+pub fn Find.sum<M: Model, V: Number + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> V from {} needs
+```
+
+The sum of a number in all documents of the read: `Item.find(filter).sum(f.stock)`. It is 0 without
+documents. If the sum does not fit the type, it fails with [`Error.BadDocument`](#error).
+
+<a id="find-average"></a>
+
+### `Find.average`
+
+```blood reference
+pub fn Find.average<M: Model, V: Number>(q: Find<M, M>, field: Field<M, V>) -> Option<f64> from {} needs
+```
+
+The average of a number in all documents of the read. `.None` if no document has the field.
+
+<a id="find-smallest"></a>
+
+### `Find.smallest`
+
+```blood reference
+pub fn Find.smallest<M: Model, V: Ordered + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Option<V> from {} needs
+```
+
+The smallest value in all documents of the read. `.None` if no document has the field.
+
+<a id="find-largest"></a>
+
+### `Find.largest`
+
+```blood reference
+pub fn Find.largest<M: Model, V: Ordered + bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Option<V> from {} needs
+```
+
+The largest value in all documents of the read. `.None` if no document has the field.
+
+<a id="find-distinct"></a>
+
+### `Find.distinct`
+
+```blood reference
+pub fn Find.distinct<M: Model, V: bson.Decode>(q: Find<M, M>, field: Field<M, V>) -> Vec<V> from {} needs
+```
+
+The different values of a field, smallest one first. It leaves out documents without the field, and
+fails with [`Error.TooMany`](#error) if there are more than [`MAX_WITHOUT_LIMIT`](#max-without-limit) values. For more, use
+[`Find.group`](#find-group) with a key and a limit.
+
+<a id="shape"></a>
+
+### `Shape`
+
+```blood reference
+pub struct Shape {
+    pub name: str,
+    /// The type is an `Option`.
+    pub optional: bool,
+    /// It is not optional and has no default.
+    pub necessary: bool,
+}
+```
+
+One field of a struct with `@derive(typeo.Nested)`.
 
 ## References
 

@@ -23,7 +23,8 @@ test "low stock is sorted by name" {
 
 | Command | Answer |
 |---|---|
-| `all`, `all_checked`, `first`, `raw_aggregate` | `.Documents([..])` |
+| `all`, `all_checked`, `first`, `raw_aggregate`, `group`, `distinct` | `.Documents([..])` |
+| `sum`, `average`, `smallest`, `largest` | `.Documents([d])`, where `d` has the field `total` |
 | `each` | `.Documents([..])`, and one more for each 1,000 documents |
 | `count`, `delete_one`, `delete_many` | `.Count(n)` |
 | `insert` | `.Inserted` |

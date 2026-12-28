@@ -1,0 +1,7 @@
+// error: type_mismatch
+namespace cases
+
+pub fn group_of_other_model() -> typeo.Group<Item, ItemTotal> from {} {
+    let (f, t) = (Item.fields(), ItemTotal.fields())
+    Item.find(typeo.every()).group([t.pieces.sum(Order.fields().total)])
+}
