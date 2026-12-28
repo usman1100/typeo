@@ -25,7 +25,7 @@ PAGES = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *so
 BLOCK = re.compile(r"^```(\w*) ?([^\n]*)\n(.*?)^```$", re.S | re.M)
 DECLARATION = re.compile(r"(///|@|pub |priv |fn |struct |enum |type |test )")
 WRAPPER = """
-fn {name}(client: mongo.Client) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }} fails {{ mongo.Error, bson.Error, typeo.Error, typeo.StoreError, std.sys.IoError }} {{
+fn {name}(client: mongo.Client) needs {{ mongo.Io, typeo.Store, std.sys.Stdio }} fails {{ mongo.Error, bson.Error, typeo.Error, std.sys.IoError }} {{
     let (f, c, a, l) = (Item.fields(), Customer.fields(), Address.fields(), Line.fields())
 {body}
     return

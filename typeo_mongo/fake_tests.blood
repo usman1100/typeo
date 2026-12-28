@@ -85,3 +85,25 @@ test "a lost connection in a read is not an unknown outcome" {
         provide { Live(db) } { assert (try Item.find(typeo.every()).all()) is .Err(.Store { restart_transaction: false, .. }) }
     }
 }
+
+priv fn add_item(db: mongo.Database) -> str from {} needs { mongo.Io } fails { typeo.Error } {
+    provide { Live(db) } { Item.insert(.{ sku: "a" }).run()?.sku.clone() }
+}
+
+test "a transaction starts again after a lost connection, and sends a lost commit again" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        fake.reply("insert", .Disconnect)
+        assert transaction(fake.client(), "shop") { db => try add_item(db) }? == "a"
+        let first = [s.name() for s in fake.sent()]
+        assert first.len() >= 3 && first[first.len() - 1] == "commitTransaction" && first[first.len() - 2] == "insert"
+
+        for _i in 0..2 { fake.reply("commitTransaction", .Disconnect) }
+        assert transaction(fake.client(), "shop") { db => try add_item(db) }? == "a"
+
+        // Only a commit can have an unknown result.
+        for _i in 0..10 { fake.reply("commitTransaction", .Disconnect) }
+        assert (try transaction(fake.client(), "shop") { db => try add_item(db) }) is .Err(.OutcomeUnknown)
+    }
+}

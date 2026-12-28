@@ -1,0 +1,149 @@
+/// The models and the queries. Nothing here knows about HTTP.
+namespace orders
+
+@derive(typeo.Model, std.Json, Eq, Show)
+@typeo.Model(collection: "items")
+pub struct Item {
+    @typeo.Model(id)
+    pub id: typeo.Id<Item>,
+    @typeo.Model(unique, min_len: 1)
+    pub sku: str,
+    @typeo.Model(min_len: 1)
+    pub name: str,
+    /// In cents.
+    @typeo.Model(min: 0)
+    pub price: i64,
+    @typeo.Model(min: 0)
+    pub stock: i64 = 0,
+}
+
+@derive(typeo.Model, std.Json, Eq, Show)
+@typeo.Model(collection: "customers")
+pub struct Customer {
+    @typeo.Model(id)
+    pub id: typeo.Id<Customer>,
+    @typeo.Model(unique, min_len: 3)
+    pub email: str,
+    pub name: str,
+}
+
+/// One piece or more.
+pub type Pieces = i64 where self >= 1
+
+/// One line of an order. It keeps the price of the day.
+@derive(typeo.Nested, std.Json, Eq, Show)
+pub struct Line {
+    pub item: typeo.Id<Item>,
+    pub pieces: Pieces,
+    pub price: i64,
+}
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "orders")
+pub struct Order {
+    @typeo.Model(id)
+    pub id: typeo.Id<Order>,
+    @typeo.Model(index)
+    pub customer: typeo.Id<Customer>,
+    @typeo.Model(min_len: 1)
+    pub lines: Vec<Line>,
+    pub total: i64,
+    @typeo.Model(created)
+    pub placed_at: bson.DateTime,
+}
+
+/// What a customer wants of one item.
+@derive(std.Json, Eq, Show)
+pub struct Wish { pub item: typeo.Id<Item>, pub pieces: Pieces }
+
+/// One line of an order, for a person.
+@derive(std.Json, Eq, Show)
+pub struct Sold { pub name: str, pub pieces: Pieces, pub price: i64 }
+
+/// An order with the names of its customer and items.
+@derive(std.Json, Eq, Show)
+pub struct Receipt { pub id: typeo.Id<Order>, pub customer: str, pub lines: Vec<Sold>, pub total: i64 }
+
+@derive(typeo.Nested)
+priv struct Spent { customer: typeo.Id<Customer>, orders: i64, total: i64 }
+
+/// What one customer spent.
+@derive(std.Json, Eq, Show)
+pub struct Best { pub customer: str, pub orders: i64, pub total: i64 }
+
+@derive(typeo.Part)
+priv struct ItemName {
+    @typeo.Model(id)
+    id: typeo.Id<Item>,
+    name: str,
+}
+
+/// Why an order is refused.
+@derive(Eq, Show)
+pub enum Refused { NoCustomer, NoItem, NotEnough { name: str } }
+
+/// Items with a name that contains `text`, by name.
+pub fn items(text: str) -> Vec<Item> from {} needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    Item.find(if text.is_empty() { typeo.every() } else { f.name.contains(text) }).sort(f.name.asc()).limit(50).all()?
+}
+
+/// Takes the pieces from the stock and stores the order. Call this in a transaction.
+pub fn place(customer: typeo.Id<Customer>, wishes: Vec<Wish>) -> Order from {} needs { typeo.Store } fails { typeo.Error, Refused } {
+    let (c, f) = (Customer.fields(), Item.fields())
+    if Customer.find(c.id.eq(customer)).count()? == 0 { fail .NoCustomer }
+    let lines: Vec<Line> = []
+    let total: i64 = 0
+    for w in wishes {
+        let taken = Item.find_and_update(f.id.eq(w.item).and(f.stock.gte(w.pieces))).inc(f.stock, -w.pieces).run()?
+        let .Some(item) = taken else {
+            let .Some(short) = Item.find(f.id.eq(w.item)).first()? else { fail .NoItem }
+            fail .NotEnough { name: short.name.clone() }
+        }
+        lines.push(Line { item: item.id, pieces: w.pieces, price: item.price })
+        total += item.price * w.pieces
+    }
+    Order.insert(.{ customer, lines, total }).run()?
+}
+
+/// The newest orders of one customer.
+pub fn receipts(customer: typeo.Id<Customer>) -> Vec<Receipt> from {} needs { typeo.Store } fails { typeo.Error } {
+    let o = Order.fields()
+    with_names(Order.find(o.customer.eq(customer)).sort(o.id.desc()).limit(20).all()?)?
+}
+
+pub fn receipt(id: typeo.Id<Order>) -> Option<Receipt> from {} needs { typeo.Store } fails { typeo.Error } {
+    let o = Order.fields()
+    with_names(Order.find(o.id.eq(id)).limit(1).all()?)?.get_cloned(0)
+}
+
+/// Two more commands, for any number of orders.
+pub fn with_names(orders: Vec<Order>) -> Vec<Receipt> from {} needs { typeo.Store } fails { typeo.Error } {
+    let ids: Vec<typeo.Id<Item>> = []
+    for o in orders { for l in o.lines { ids.push(l.item) } }
+    let names = ItemName.find(typeo.every()).load(ids)?
+    let customers = typeo.load([ o.customer for o in orders ])?
+    let made: Vec<Receipt> = []
+    for o in orders {
+        let lines: Vec<Sold> = []
+        for l in o.lines {
+            let name = if names.get(l.item) is .Some(i) { i.name.clone() } else { "deleted item" }
+            lines.push(Sold { name, pieces: l.pieces, price: l.price })
+        }
+        let customer = if customers.get(o.customer) is .Some(c) { c.name.clone() } else { "deleted customer" }
+        made.push(Receipt { id: o.id, customer, lines, total: o.total })
+    }
+    made
+}
+
+/// The customers who spent the most.
+pub fn best(limit: u64) -> Vec<Best> from {} needs { typeo.Store } fails { typeo.Error } {
+    let (o, s) = (Order.fields(), Spent.fields())
+    let spent = Order.find(typeo.every())
+        .group([s.customer.key(o.customer), s.orders.count(), s.total.sum(o.total)])
+        .sort(s.total.desc())
+        .limit(limit)
+        .all()?
+    let customers = typeo.load([ x.customer for x in spent ])?
+    [ Best { customer: if customers.get(x.customer) is .Some(c) { c.name.clone() } else { "deleted customer" }, orders: x.orders, total: x.total } for x in spent ]
+}

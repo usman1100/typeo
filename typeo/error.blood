@@ -38,11 +38,24 @@ priv fn from_store(e: StoreError) -> Error {
 }
 
 /// Reads one stored document as an `M`.
-priv fn read_document<M: bson.Decode>(d: bson.Document) -> M from {} fails { Error } {
-    try { bson.from_document<M>(d)? } catch {
-        e => fail .BadDocument { id: id_text(d), path: e.path(), problem: "$e" },
+priv fn read_document<M: bson.Decode>(move d: bson.Document) -> M from {} fails { Error } {
+    match move decoded<M>(move d) {
+        .Ok(m) => m,
+        .Err(BadDocument { id, path, problem }) => fail .BadDocument { id, path, problem },
     }
 }
+
+/// This takes the document, because `bson.from_document` copies it.
+priv fn decoded<M: bson.Decode>(move d: bson.Document) -> Result<M, BadDocument> from {} {
+    let v: bson.Value = .Document(move d)
+    match move (try bson.Decode.from_bson<M>(v)) {
+        .Ok(m) => .Ok(m),
+        .Err(e) => .Err(BadDocument { id: if v is .Document(whole) { id_text(whole) } else { "" }, path: e.path(), problem: "$e" }),
+    }
+}
+
+/// Moves one document out of a list, and leaves an empty one there.
+priv fn moved(mut documents: Vec<bson.Document>, i: u64) -> bson.Document { std.mem.replace(mut documents[i], bson.doc()) }
 
 priv fn id_text(d: bson.Document) -> str {
     match d.get_view("_id") {

@@ -74,7 +74,7 @@ priv fn fetch_all<M: Model, R>(q: Find<M, R>) -> Vec<bson.Document> needs { Stor
 pub fn Find.all<M: Model, R: bson.Decode>(q: Find<M, R>) -> Vec<R> from {} needs { Store } fails { Error } {
     let documents = fetch_all(q)?
     let out: Vec<R> = Vec.with_capacity(documents.len())
-    for d in documents { out.push(read_document<R>(d)?) }
+    for i in 0..documents.len() { out.push(read_document<R>(moved(mut documents, i))?) }
     out
 }
 
@@ -98,10 +98,11 @@ pub struct BadDocument {
 /// problem of each document. Use it to repair old documents.
 pub fn Find.all_checked<M: Model, R: bson.Decode>(q: Find<M, R>) -> Checked<R> from {} needs { Store } fails { Error } {
     let out: Checked<R> = Checked { good: [], bad: [] }
-    for d in fetch_all(q)? {
-        match move (try bson.from_document<R>(d)) {
+    let documents = fetch_all(q)?
+    for i in 0..documents.len() {
+        match move decoded<R>(moved(mut documents, i)) {
             .Ok(good) => out.good.push(good),
-            .Err(e) => out.bad.push(BadDocument { id: id_text(d), path: e.path(), problem: "$e" }),
+            .Err(bad) => out.bad.push(bad),
         }
     }
     out
@@ -131,9 +132,10 @@ pub fn Find.each<M: Model, R: bson.Decode>(q: Find<M, R>, visit: R -> () from { 
         if size == 0 { return }
         let documents = fetch(page, size)?
         let last: Vec<bson.Value> = []
-        for d in documents {
-            last = [ value_at(d, e.key)? for e in order.entries() ]
-            visit(read_document<R>(d)?)?
+        for i in 0..documents.len() {
+            // Each value of a sort needs a check. An ID is always correct, so only the last one is necessary.
+            if order.len() > 1 || i + 1 == documents.len() { last = [ value_at(documents[i], e.key)? for e in order.entries() ] }
+            visit(read_document<R>(moved(mut documents, i))?)?
         }
         if documents.len() < size { return }
         if left is .Some(n) { left = .Some(n - size) }
@@ -215,7 +217,7 @@ priv fn expression<M>(e: bson.Value) -> Filter<M> from {} { raw_filter(bson.doc(
 pub fn Find.first<M: Model, R: bson.Decode>(q: Find<M, R>) -> Option<R> from {} needs { Store } fails { Error } {
     if q.maximum == .Some(0) { return .None }
     let documents = fetch(q, 1)?
-    if documents.is_empty() { .None } else { .Some(read_document<R>(documents[0])?) }
+    if documents.is_empty() { .None } else { .Some(read_document<R>(moved(mut documents, 0))?) }
 }
 
 /// The number of documents that `all` would return, without a maximum of its own.

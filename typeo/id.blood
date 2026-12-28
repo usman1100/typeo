@@ -45,3 +45,31 @@ impl<M> bson.Encode for Id<M> {
 impl<M> bson.Decode for Id<M> {
     fn from_bson(v: bson.Value) -> Id<M> fails { bson.Error } { Id { raw: bson.Decode.from_bson<bson.ObjectId>(v)? } }
 }
+
+/// In JSON an ID is a string of 24 hex digits.
+impl<M> std.Json for Id<M> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.raw.to_hex(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Id<M> fails { std.json.Bad } { std.Json.from_json_at<Id<M>>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Id<M> fails { std.json.Bad } {
+        let start = std.json.skip_ws(bytes, at)
+        let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
+        match (try bson.ObjectId.parse(text)) {
+            .Ok(raw) => Id { raw },
+            .Err(_) => {
+                at = start
+                fail std.json.Bad { at: start, expected: "an ID with 24 hex digits", found: .Str }
+            },
+        }
+    }
+    fn absent() -> Id<M> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an ID", found: .Missing } }
+}
+
+/// In JSON a key is only its value.
+impl<M, V: std.Json> std.Json for Key<M, V> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.raw, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Key<M, V> fails { std.json.Bad } { std.Json.from_json_at<Key<M, V>>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Key<M, V> fails { std.json.Bad } {
+        Key { raw: std.Json.from_json_at<V>(bytes, mut at, depth)? }
+    }
+    fn absent() -> Key<M, V> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a key", found: .Missing } }
+}

@@ -1,0 +1,117 @@
+/// The HTTP side.
+namespace orders
+
+/// Why a request has no result.
+@derive(Copy, Eq, Show)
+pub enum Problem { Wrong, NotFound, Conflict, Busy }
+
+impl http.Status for Problem {
+    fn status(e: Self) -> u16 {
+        match e { .Wrong => 422, .NotFound => 404, .Conflict => 409, .Busy => 503 }
+    }
+}
+
+@derive(std.Json)
+pub struct ItemForm { pub sku: str, pub name: str, pub price: i64, pub stock: i64 = 0 }
+
+@derive(std.Json)
+pub struct CustomerForm { pub email: str, pub name: str }
+
+@derive(std.Json)
+pub struct OrderForm { pub customer: typeo.Id<Customer>, pub lines: Vec<Wish> }
+
+@derive(http.Api)
+pub service Api {
+    @http.get(path: "/items")
+    @http.query_params(q)
+    fn items(q: Option<str>) -> Vec<Item> fails { Problem }
+
+    @http.post(path: "/items", status: 201)
+    @http.body(form)
+    fn add_item(form: ItemForm) -> Item fails { Problem }
+
+    @http.post(path: "/customers", status: 201)
+    @http.body(form)
+    fn add_customer(form: CustomerForm) -> Customer fails { Problem }
+
+    @http.post(path: "/orders", status: 201)
+    @http.body(form)
+    fn order(form: OrderForm) -> Receipt fails { Problem }
+
+    @http.get(path: "/orders/{id}")
+    fn receipt(id: str) -> Receipt fails { Problem }
+
+    @http.get(path: "/customers/{id}/orders")
+    fn receipts(id: str) -> Vec<Receipt> fails { Problem }
+
+    @http.get(path: "/best-customers")
+    fn best_customers() -> Vec<Best> fails { Problem }
+}
+
+/// Answers with the database `name`. Each request has its own layer of typeo.
+pub layer Api.Live(client: view mongo.Client, name: str): Api needs { mongo.Io } {
+    fn items(q: Option<str>) -> Vec<Item> fails { Problem } {
+        try { provide { typeo.mongo.Live(client.database(name)) } { orders.items(q ?? "")? } } catch { e => fail problem(e) }
+    }
+
+    fn add_item(form: ItemForm) -> Item fails { Problem } {
+        try {
+            provide { typeo.mongo.Live(client.database(name)) } {
+                Item.insert(.{ sku: form.sku.clone(), name: form.name.clone(), price: form.price, stock: form.stock }).run()?
+            }
+        } catch { e => fail problem(e) }
+    }
+
+    fn add_customer(form: CustomerForm) -> Customer fails { Problem } {
+        try {
+            provide { typeo.mongo.Live(client.database(name)) } {
+                Customer.insert(.{ email: form.email.clone(), name: form.name.clone() }).run()?
+            }
+        } catch { e => fail problem(e) }
+    }
+
+    fn order(form: OrderForm) -> Receipt fails { Problem } {
+        try {
+            typeo.mongo.transaction(client, name) { db =>
+                try { .Ok(place_in(db, form)?) } catch {
+                    Refused.NoCustomer | Refused.NoItem => fail Problem.NotFound,
+                    Refused.NotEnough { .. } => fail Problem.Conflict,
+                    e => .Err(e.clone()),
+                }
+            }?
+        } catch {
+            Problem.NotFound => fail .NotFound,
+            Problem.Conflict => fail .Conflict,
+            Problem.Wrong | Problem.Busy => fail .Busy,
+            e => fail problem(e),
+        }
+    }
+
+    fn receipt(id: str) -> Receipt fails { Problem } {
+        let order = typeo.Id.parse<Order>(id) catch { _ => fail .NotFound }
+        let found = try { provide { typeo.mongo.Live(client.database(name)) } { orders.receipt(order)? } } catch { e => fail problem(e) }
+        found ?? fail .NotFound
+    }
+
+    fn receipts(id: str) -> Vec<Receipt> fails { Problem } {
+        let customer = typeo.Id.parse<Customer>(id) catch { _ => fail .NotFound }
+        try { provide { typeo.mongo.Live(client.database(name)) } { orders.receipts(customer)? } } catch { e => fail problem(e) }
+    }
+
+    fn best_customers() -> Vec<Best> fails { Problem } {
+        try { provide { typeo.mongo.Live(client.database(name)) } { best(10)? } } catch { e => fail problem(e) }
+    }
+}
+
+priv fn place_in(db: mongo.Database, form: OrderForm) -> Receipt from {} needs { mongo.Io } fails { typeo.Error, Refused } {
+    provide { typeo.mongo.Live(db) } { with_names([place(form.customer, form.lines)?])?[0].clone() }
+}
+
+/// The status for an error of the database. The client gets no details: they can contain data.
+priv fn problem(e: typeo.Error) -> Problem {
+    match e {
+        .Invalid { .. } => .Wrong,
+        .Duplicate { .. } => .Conflict,
+        _ => .Busy,
+    }
+}

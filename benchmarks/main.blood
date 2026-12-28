@@ -1,0 +1,127 @@
+/// Times the same work with typeo and with the plain driver.
+///
+/// Both use the same client, the same documents and the same struct shape. The calls take turns, so a
+/// slow moment of the computer is bad for both.
+namespace speed
+
+@derive(typeo.Model)
+@typeo.Model(collection: "typeo_items")
+pub struct Item {
+    @typeo.Model(id)
+    pub id: typeo.Id<Item>,
+    @typeo.Model(min_len: 1)
+    pub sku: str,
+    pub name: str,
+    pub note: Option<str>,
+    @typeo.Model(min: 0)
+    pub stock: i64 = 0,
+    pub price: f64 = 0.0,
+    pub tags: Vec<str> = [],
+}
+
+/// The same document for the driver.
+@derive(bson.Model)
+pub struct Plain {
+    @bson.Model(rename: "_id")
+    pub id: bson.ObjectId,
+    pub sku: str,
+    pub name: str,
+    pub note: Option<str>,
+    pub stock: i64,
+    pub price: f64,
+    pub tags: Vec<str>,
+}
+
+priv const MANY: u64 = 1_000
+
+priv fn plain(id: bson.ObjectId, n: u64) -> Plain {
+    Plain { id, sku: "SKU-$n", name: "A bolt with number $n", note: .Some("From the first shelf"), stock: 1_000_000, price: 1.25, tags: ["metal", "small"] }
+}
+
+priv fn item(n: u64) -> Item.New {
+    .{ sku: "SKU-$n", name: "A bolt with number $n", note: .Some("From the first shelf"), stock: 1_000_000, price: 1.25, tags: .Some(["metal", "small"]) }
+}
+
+priv fn median(times: Vec<u64>) -> u64 {
+    let sorted = times.clone()
+    sorted.sort()
+    sorted[sorted.len() / 2]
+}
+
+priv struct Case { name: str, rounds: u64 }
+
+/// One call of a case with typeo. The result is the number of documents that it must touch.
+priv fn with_typeo(name: str, ids: Vec<typeo.Id<Item>>, n: u64) -> u64 needs { typeo.Store } fails { typeo.Error } {
+    let f = Item.fields()
+    match name {
+        "insert one" => { Item.insert(item(n)).run()?; 1 },
+        "read one" => if Item.find(f.id.eq(ids[n % ids.len()])).first()? is .Some(_) { 1 } else { 0 },
+        "update one" => Item.update_one(f.id.eq(ids[n % ids.len()])).inc(f.stock, -1).run()?.matched,
+        "insert 1,000" => Item.insert_many([ item(i) for i in 0..MANY ]).run()?.len(),
+        "read 1,000" => Item.find(f.id.one_of(ids)).limit(MANY).all()?.len(),
+        _ => 0,
+    }
+}
+
+priv fn with_driver(name: str, items: mongo.Collection, ids: Vec<bson.ObjectId>, n: u64) -> u64 needs { mongo.Io } fails { mongo.Error } {
+    let one = bson.doc().with("_id", ids[n % ids.len()])
+    match name {
+        "insert one" => { let _ = items.insert_one(plain(fresh(1_000_000_000 + n), n))?; 1 },
+        "read one" => if items.find_one<Plain>(one)? is .Some(_) { 1 } else { 0 },
+        "update one" => items.update_one(one, bson.doc().with(r"$inc", bson.doc().with("stock", -1i64)))?.matched,
+        "insert 1,000" => items.insert_many([ plain(fresh(n * MANY + i), i) for i in 0..MANY ])?.len(),
+        "read 1,000" => items.find(bson.doc().with("_id", bson.doc().with(r"$in", ids)), mongo.FindOptions { limit: MANY })?.all<Plain>()?.len(),
+        _ => 0,
+    }
+}
+
+/// An ID that no other call uses.
+priv fn fresh(n: u64) -> bson.ObjectId {
+    let b: [u8; 12] = [0u8; 12]
+    for i in 0..8 { b[4 + i] = ((n >> (8 * (7 - i))) & 255).to_u8() }
+    bson.ObjectId.from_bytes(b)
+}
+
+pub fn main() fails { mongo.Error, typeo.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let client = mongo.Client.connect(std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017")?
+        defer client.close()
+        let db = client.database("typeo_speed")
+        db.drop()?
+        let items = db.collection("driver_items")
+        provide { typeo.mongo.Live(db) } {
+            let ids = [ made.id for made in Item.insert_many([ item(i) for i in 0..MANY ]).run()? ]
+            let plain_ids = [ i.raw for i in ids ]
+            items.insert_many([ plain(plain_ids[i], i) for i in 0..MANY ])?
+            let cases = [
+                Case { name: "insert one", rounds: 2000 },
+                Case { name: "read one", rounds: 2000 },
+                Case { name: "update one", rounds: 2000 },
+                Case { name: "insert 1,000", rounds: 100 },
+                Case { name: "read 1,000", rounds: 200 },
+            ]
+            std.sys.Stdio.write_out("| Work | Driver | typeo | Difference |\n|---|---:|---:|---:|\n")?
+            for c in cases {
+                let (a, b): (Vec<u64>, Vec<u64>) = ([], [])
+                // The first tenth is a warm-up.
+                let warm = c.rounds / 10
+                for n in 0..c.rounds + warm {
+                    let start = std.sys.Clock.now()
+                    let x = with_driver(c.name, items, plain_ids, n)?
+                    let middle = std.sys.Clock.now()
+                    let y = with_typeo(c.name, ids, n)?
+                    let end = std.sys.Clock.now()
+                    if x == 0 || x != y { fail typeo.Error.Store { message: "${c.name}: the driver gave $x and typeo gave $y" } }
+                    if n >= warm {
+                        a.push(middle - start)
+                        b.push(end - middle)
+                    }
+                }
+                let (d, t) = (median(a), median(b))
+                let more = (t.to_i64() - d.to_i64()) * 100 / d.to_i64()
+                std.sys.Stdio.write_out("| ${c.name} | ${d / 1000} µs | ${t / 1000} µs | $more% |\n")?
+            }
+        }
+        db.drop()?
+    }
+}

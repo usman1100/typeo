@@ -22,7 +22,7 @@ SECTIONS = [
     ("Indexes", ["index"]),
     ("Raw BSON", ["raw"]),
     ("Errors", ["error"]),
-    ("The live layer", ["../typeo_mongo/live"]),
+    ("The live layer", ["../typeo_mongo/live", "../typeo_mongo/transaction"]),
     ("The recorder", ["recorder"]),
     ("The store", ["store"]),
 ]

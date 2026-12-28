@@ -1,0 +1,19 @@
+/// An order service. Set `MONGO_URL` to use a server that is not on this computer.
+namespace orders
+
+priv fn url() -> str needs { std.sys.Env } { std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017/?replicaSet=rs0" }
+
+/// Serves the API on http://localhost:8080. With `demo`, it shows some requests and their answers.
+pub fn main() fails { mongo.Error, typeo.Error, http.ClientError, std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let client = mongo.Client.connect(url())?
+        defer client.close()
+        if std.sys.Env.arg(0) == .Some("demo") { return demo(client)? }
+        // A real program does this in a deployment step, not at each start.
+        provide { typeo.mongo.Live(client.database("typeo_orders")) } { typeo.sync_indexes([Item.spec(), Customer.spec(), Order.spec()])? }
+        provide { Api.Live(client, "typeo_orders"), Api.Http.App } {
+            std.sys.Stdio.eprintln("http://localhost:8080/items")
+            http.serve(8080)?
+        }
+    }
+}

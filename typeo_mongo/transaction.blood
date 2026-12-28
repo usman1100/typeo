@@ -1,0 +1,87 @@
+/// Transactions with typed queries.
+namespace typeo.mongo
+
+/// How long [[transaction]] starts again.
+priv const LIMIT_NS: u64 = 10_000_000_000
+
+/// The longest wait before a new start.
+priv const MAX_WAIT_MS: u64 = 64
+
+/// Runs `body` in a transaction: all its changes are stored, or none.
+///
+/// `body` gets the database of the transaction. Provide the layer **in** it, and call a function that
+/// has the queries:
+///
+/// ```blood
+/// let order = typeo.mongo.transaction(client, "shop") { db =>
+///     provide { typeo.mongo.Live(db) } { try place(customer, lines) }
+/// }?
+/// ```
+///
+/// Nothing is stored if `body` gives `.Err(e)` or fails with an error of its own. If MongoDB stops the
+/// transaction because a different one changed the same document, or the connection stops in `body`, it runs again after a
+/// short wait, for up to 10 seconds. So it must do nothing outside the database.
+///
+/// It fails with `OutcomeUnknown` if the connection stopped during the commit and the
+/// result is not known. MongoDB needs a replica set for transactions.
+pub fn transaction<T>(client: mongo.Client, database: str, body: mongo.Database -> Result<T, typeo.Error> from { body } fails E) -> T needs { mongo.Io } fails { typeo.Error, E } {
+    let session = try { client.start_session()? } catch { e => fail failure(e) }
+    // This also drops a transaction that is still open.
+    defer session.close()
+    let (started, wait) = (std.sys.Clock.now(), 1u64)
+    loop {
+        try { session.begin()? } catch { e => fail failure(e) }
+        match move body(session.database(database))? {
+            .Ok(value) => match move (try commit(session)) {
+                .Ok(_) => return value,
+                .Err(e) => if !again(e, started) { fail e },
+            },
+            .Err(e) => {
+                session.abort()
+                let stopped = if e is .OutcomeUnknown { lost() } else { e.clone() }
+                if !again(stopped, started) { fail stopped }
+            },
+        }
+        // Two transactions that start again at the same time would stop each other again. So the wait is
+        // different for each one, and becomes longer.
+        std.sys.Clock.sleep(std.time.millis((1 + random_byte()? % wait).to_i64()))
+        wait = std.num.min(wait * 2, MAX_WAIT_MS)
+    }
+}
+
+/// The connection stopped before the commit. So the result is known: MongoDB stores nothing.
+priv fn lost() -> typeo.Error {
+    .Store { message: "the connection stopped in the transaction, and nothing was stored", restart_transaction: true }
+}
+
+priv fn random_byte() -> u64 needs { std.sys.Random } fails { typeo.Error } {
+    let bytes = try { std.sys.Random.bytes(1)? } catch { e => fail .Store { message: "no random bytes: $e" } }
+    bytes[0].to_u64()
+}
+
+priv fn again(e: typeo.Error, started: u64) -> bool needs { std.sys.Clock } {
+    e is .Store { restart_transaction: true, .. } && std.sys.Clock.now() - started < LIMIT_NS
+}
+
+/// A commit can be sent again: MongoDB applies it one time.
+priv fn commit(session: mongo.Session) needs { mongo.Io } fails { typeo.Error } {
+    let tries: u64 = 1
+    loop {
+        match (try session.commit()) {
+            .Ok(_) => return,
+            .Err(e) => {
+                if !e.has_label("UnknownTransactionCommitResult") { fail failure(e) }
+                if tries == 5 { fail .OutcomeUnknown }
+            },
+        }
+        tries += 1
+    }
+}
+
+priv fn failure(e: mongo.Error) -> typeo.Error {
+    match store_error(e) {
+        .Duplicate { index } => .Duplicate { index: index.clone() },
+        .OutcomeUnknown => .OutcomeUnknown,
+        .Failed { message, code, restart_transaction } => .Store { message: message.clone(), code, restart_transaction },
+    }
+}

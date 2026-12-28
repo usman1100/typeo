@@ -74,7 +74,8 @@ priv fn rules_of(s: std.meta.Schema, f: std.meta.Field, value: std.meta.Ty) -> V
         if !std.meta.has_attr(f.attrs, kind)? { continue }
         let n = std.meta.attr_int(f.attrs, kind, 0)?
         if kind.ends_with("_len") {
-            if !std.meta.is_str(s, value) { fail refuse(f.name, "`${kind}` needs text") }
+            let list = std.meta.instance_item(s, value, "std.Vec") is .Some(_)
+            if !std.meta.is_str(s, value) && !list { fail refuse(f.name, "`${kind}` needs text or a list") }
             if n < 0 { fail refuse(f.name, "`${kind}` cannot be negative") }
         } else if !is_number(s, value) {
             fail refuse(f.name, "`${kind}` needs a number")

@@ -48,10 +48,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
-        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo" }, caps: [] }
+        Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo" }, caps: [] }
         Dep {
             name: "typeo.mongo"
-            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.6.0", path: "typeo_mongo" }
+            source: .Git { url: "https://github.com/usman1100/typeo", tag: "v0.7.0", path: "typeo_mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -172,7 +172,7 @@ fn run() needs { typeo.Store, std.sys.Stdio } fails { typeo.Error, std.sys.IoErr
     }
 }
 
-pub fn main() fails { mongo.Error, typeo.Error, typeo.StoreError, std.sys.IoError } {
+pub fn main() fails { mongo.Error, typeo.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         let client = mongo.Client.connect(std.sys.Env.var("MONGO_URL") ?? "mongodb://localhost:27017")?
         defer client.close()

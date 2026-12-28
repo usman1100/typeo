@@ -16,9 +16,9 @@ pub enum Limit {
     Min(i64),
     /// The largest number.
     Max(i64),
-    /// The fewest characters.
+    /// The fewest characters of a text, or values of a list.
     MinLen(i64),
-    /// The most characters.
+    /// The most characters of a text, or values of a list.
     MaxLen(i64),
 }
 
@@ -38,6 +38,12 @@ priv fn characters(text: str) -> i64 {
     n
 }
 
+/// The length of a text or a list.
+priv fn length(v: bson.Value) -> Option<i64> {
+    if v is .Array(list) { return .Some(list.len().to_i64()) }
+    if v.as_str_view() is .Some(text) { .Some(characters(text)) } else { .None }
+}
+
 priv fn Limit.allows(l: Limit, v: bson.Value) -> bool {
     match l {
         .Min(n) => match v {
@@ -51,8 +57,8 @@ priv fn Limit.allows(l: Limit, v: bson.Value) -> bool {
             .Decimal128(_) => false,
             _ => if v.as_i64() is .Some(x) { x <= n } else { false },
         },
-        .MinLen(n) => if v.as_str_view() is .Some(text) { characters(text) >= n } else { false },
-        .MaxLen(n) => if v.as_str_view() is .Some(text) { characters(text) <= n } else { false },
+        .MinLen(n) => if length(v) is .Some(x) { x >= n } else { false },
+        .MaxLen(n) => if length(v) is .Some(x) { x <= n } else { false },
     }
 }
 

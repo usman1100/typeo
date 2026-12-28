@@ -1,0 +1,12 @@
+The same SKU again: refused with 409
+No name: refused with 422
+Items with "u": Nut
+Ada pays 140 cents for 4 Bolt and 8 Nut
+Too many bolts: refused with 409
+An order without lines: refused with 422
+In stock: 6 Bolt, 90 Nut
+The first order again: true
+A wrong ID: refused with 404
+Orders of Ada: 1
+Ada: 1 order, 140 cents
+Ben: 1 order, 10 cents

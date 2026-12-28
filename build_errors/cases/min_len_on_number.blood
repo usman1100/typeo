@@ -1,4 +1,4 @@
-// error: `min_len` needs text
+// error: `min_len` needs text or a list
 namespace cases
 
 @derive(typeo.Model)
