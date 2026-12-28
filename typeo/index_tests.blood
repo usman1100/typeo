@@ -91,3 +91,53 @@ test "the same index two times is one index" {
         assert typeo.sync_indexes([Product.spec(), Product.spec()])?.created.len() == 3
     }
 }
+
+test "sync makes partial and text indexes, and compares them" {
+    provide { typeo.Recorder } {
+        let f = Product.fields()
+        let cheap = f.stock.gt(0).and(f.name.eq("Bolt"))
+        let specs = [
+            typeo.partial_index([f.name.asc()], cheap),
+            typeo.partial_unique_index([f.sku.asc()], f.stock.gt(0)),
+            typeo.text_index([f.name.weight(10), f.barcode.weight(1)], "none"),
+        ]
+        typeo.RecorderControl.reply(.Documents([]))
+        for _i in 0..3 { typeo.RecorderControl.reply(.IndexCreated) }
+        assert typeo.sync_indexes(specs)?.created == [named("name_1"), named("sku_1"), named("name_text_barcode_text")]
+        let all = made()
+        assert all[0].partial == cheap.document() && !all[0].unique && all[1].unique
+        assert all[2].weights.to_json() == r#"{"name":10,"barcode":1}"# && all[2].language == "none" && all[1].weights.is_empty()
+
+        let by_name = listed("name_1", bson.doc().with("name", 1i32)).with("partialFilterExpression", cheap.document())
+        let by_sku = listed("sku_1", bson.doc().with("sku", 1i32)).with("unique", true).with("partialFilterExpression", f.stock.gt(0).document())
+        // The server sorts the weights, and the shell stores doubles.
+        let text = listed("find", bson.doc().with("_fts", "text").with("_ftsx", 1i32)).with("default_language", "none")
+            .with("language_override", "language").with("textIndexVersion", 3i32)
+        let same = text.clone().with("weights", bson.doc().with("barcode", 1i32).with("name", 10.0f64))
+        typeo.RecorderControl.reply(.Documents([by_name.clone(), by_sku, same]))
+        let r = typeo.sync_indexes(specs)?
+        assert r.created.is_empty() && r.different.is_empty() && r.unknown.is_empty()
+
+        let other = text.clone().with("weights", bson.doc().with("barcode", 1i32).with("name", 5i32))
+        typeo.RecorderControl.reply(.Documents([listed("name_1", bson.doc().with("name", 1i32)), listed("sku_1", bson.doc().with("sku", 1i32)).with("unique", true), other]))
+        assert typeo.sync_indexes(specs)?.different == [named("name_1"), named("sku_1"), named("find")]
+    }
+}
+
+test "a wrong text index sends nothing" {
+    provide { typeo.Recorder } {
+        let f = Product.fields()
+        assert (try typeo.sync_indexes([typeo.text_index([f.name.weight(0)])])) is .Err(.Invalid { field, .. }) && field == "name"
+        assert (try typeo.sync_indexes([typeo.text_index([f.name.weight(100_000)])])) is .Err(.Invalid { .. })
+        assert (try typeo.sync_indexes([typeo.text_index([f.name.weight(1)]), typeo.text_index([f.sku.weight(1)])])) is .Err(.Invalid { .. })
+        assert typeo.RecorderControl.sent().is_empty()
+    }
+}
+
+test "text from a user cannot become a pattern" {
+    let f = Product.fields()
+    assert f.name.starts_with("a.b (1)").document() == bson.doc().with("name", bson.doc().with(r"$regex", r"^a\.b\ \(1\)"))
+    assert f.name.contains("żó*\0").document() == bson.doc().with("name", bson.doc().with(r"$regex", r"żó\*\x00"))
+    let q: typeo.Filter<Product> = typeo.text_search("steel -nut")
+    assert q.document().to_json() == r#"{"$text":{"$search":"steel -nut"}}"#
+}

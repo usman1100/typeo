@@ -30,6 +30,13 @@ pub fn Find.sort<M, R>(move q: Find<M, R>, order: Order<M>) -> Find<M, R> {
     q
 }
 
+/// Adds a sort by how well a document matches a [[text_search]], best one first. Without a
+/// `text_search` in the filter, the read fails with [[Error.Store]].
+pub fn Find.sort_by_score<M, R>(move q: Find<M, R>) -> Find<M, R> from {} {
+    q.order.insert("_text_score", bson.doc().with(r"$meta", "textScore"))
+    q
+}
+
 /// Leaves out the first `n` documents. Use it with a sort.
 pub fn Find.skip<M, R>(move q: Find<M, R>, n: u64) -> Find<M, R> {
     q.skipped = n
@@ -100,43 +107,109 @@ pub fn Find.all_checked<M: Model, R: bson.Decode>(q: Find<M, R>) -> Checked<R> f
     out
 }
 
-/// Calls `visit` for each document that matches, in the order of the IDs. It has no maximum, and
-/// keeps only 1000 documents in memory. If `visit` fails, `each` stops with that error.
+/// Calls `visit` for each document that matches. It has no maximum, and keeps only 1000 documents in
+/// memory. If `visit` fails, `each` stops with that error.
 ///
 /// ```blood
 /// Item.find(typeo.every()).each { item => total += item.stock }?
 /// ```
 ///
-/// It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
-/// be slow, and can change the documents: it never gets one two times. It does not see one state of
-/// the collection: it can miss a document that another user inserts during the read.
+/// Without a sort, the order is the order of the IDs. With a sort, an index on the same fields and then
+/// the ID makes it fast: `typeo.index([f.name.asc(), f.id.asc()])`. It fails with [[Error.Invalid]] if the
+/// sort uses an array or [[Find.sort_by_score]].
 ///
-/// It fails with [[Error.Invalid]] if the read has a sort.
+/// It sends one command for each 1000 documents and keeps nothing open between them, so `visit` can
+/// be slow, and can change the documents. It gets no document two times, unless a field of the sort
+/// changes during the read. It does not see one state of the collection: it can miss a document that
+/// another user inserts during the read.
 pub fn Find.each<M: Model, R: bson.Decode>(q: Find<M, R>, visit: R -> () from { visit } fails E) needs { Store } fails { Error, E } {
-    if !q.order.is_empty() { fail .Invalid { field: q.order.entries()[0].key.clone(), rule: "no sort in `each`, which uses the order of the IDs" } }
-    let page: Find<M, R> = Find { filter: q.filter.clone(), projection: q.projection.clone(), order: bson.doc().with("_id", 1i32), skipped: q.skipped, maximum: .None }
+    let order = full_order(q.order)?
+    let page: Find<M, R> = Find { filter: q.filter.clone(), projection: with_sort_fields(q.projection, order), order: order.clone(), skipped: q.skipped, maximum: .None }
     let left = q.maximum
     loop {
         let size = std.num.min(PAGE, left ?? PAGE)
         if size == 0 { return }
         let documents = fetch(page, size)?
-        for d in documents { visit(read_document<R>(d)?)? }
+        let last: Vec<bson.Value> = []
+        for d in documents {
+            last = [ value_at(d, e.key)? for e in order.entries() ]
+            visit(read_document<R>(d)?)?
+        }
         if documents.len() < size { return }
         if left is .Some(n) { left = .Some(n - size) }
-        let last = documents[documents.len() - 1].get_view("_id")
-        let .Some(id) = last else { fail .BadDocument { id: "", path: "_id", problem: "the document has no ID" } }
-        page.filter = q.filter.and(after(id))
+        page.filter = q.filter.and(after(order, last))
         page.skipped = 0
     }
 }
 
-/// Documents with a larger ID. `$$expr` compares all types. `{ _id: { $$gt: id } }` compares only IDs
-/// of the same type, so the read would silently leave out a document with a wrong type of ID.
-priv fn after<M>(id: bson.Value) -> Filter<M> from {} {
-    let literal = bson.doc().with(r"$literal", id)
-    let operands: Vec<bson.Value> = [bson.value(r"$_id"), .Document(literal)]
-    raw_filter(bson.doc().with(r"$expr", bson.doc().with_value(r"$gt", .Array(operands))))
+/// The sort with the ID at the end, so that each document has its own place.
+priv fn full_order(order: bson.Document) -> bson.Document from {} fails { Error } {
+    let out = bson.doc()
+    for e in order.entries() {
+        if e.value is .Document(_) { fail .Invalid { field: "", rule: "no `sort_by_score` in `each`" } }
+        out.push(e.key, e.value)
+        // The ID is different in each document, so the rest has no effect.
+        if e.key == "_id" { return out }
+    }
+    out.with("_id", 1i32)
 }
+
+/// Adds the fields of the sort. MongoDB refuses a projection that has a field and a part of this field.
+priv fn with_sort_fields(projection: bson.Document, order: bson.Document) -> bson.Document from {} {
+    if projection.is_empty() { return bson.doc() }
+    let paths = [ e.key.clone() for e in projection.entries() ]
+    for e in order.entries() {
+        let covered = false
+        for p in paths { if p == e.key || e.key.starts_with("$p.") { covered = true } }
+        if covered { continue }
+        paths = [ p.clone() for p in paths if !p.starts_with("${e.key}.") ]
+        paths.push(e.key.clone())
+    }
+    let out = bson.doc()
+    for p in paths { out.push(p, 1i32) }
+    out
+}
+
+/// The value at a path such as `address.city`. A sort sees a missing field as null.
+priv fn value_at(d: bson.Document, path: str) -> bson.Value from {} fails { Error } {
+    let dot = path.find(".") ?? path.len()
+    let found: bson.Value = if d.get_view(path[0..dot]) is .Some(v) { v.to_owned() } else { .Null }
+    if found is .Array(_) { fail .Invalid { field: path.clone(), rule: "no array in the sort of `each`" } }
+    if dot == path.len() { return found }
+    let rest: str = path[dot + 1..path.len()].clone()
+    if found is .Document(inner) { value_at(inner, rest)? } else { .Null }
+}
+
+/// Documents that a sort puts after the document with the values `last`. `$$expr` compares all types.
+/// `{ name: { $$gt: name } }` compares only values of the same type, so the read would silently leave out
+/// a document with a wrong type.
+priv fn after<M>(order: bson.Document, last: Vec<bson.Value>) -> Filter<M> from {} {
+    let keys = order.entries()
+    let end = keys.len() - 1
+    let rest = compared(larger(keys[end].value), bson.value("$$${keys[end].key}"), last[end])
+    if end == 0 { return expression(rest) }
+    for step in 0..end {
+        let i = end - 1 - step
+        let field = operator(r"$ifNull", [bson.value("$$${keys[i].key}"), .Null])
+        let next = compared(larger(keys[i].value), field, last[i])
+        rest = operator(r"$or", [next, operator(r"$and", [compared(r"$eq", field, last[i]), rest])])
+    }
+    // MongoDB cannot use an index for the condition above. This wider one starts at the correct place in
+    // the index. It would leave out missing fields if the last value is null.
+    if last[0].is_null() { return expression(rest) }
+    expression<M>(compared("${larger(keys[0].value)}e", bson.value("$$${keys[0].key}"), last[0])).and(expression(rest))
+}
+
+/// The operator for a later place in the sort.
+priv fn larger(direction: bson.Value) -> str { if direction == bson.Value.Int32(1) { r"$gt" } else { r"$lt" } }
+
+priv fn operator(name: str, values: Vec<bson.Value>) -> bson.Value from {} { .Document(bson.doc().with_value(name, .Array(values.clone()))) }
+
+priv fn compared(name: str, field: bson.Value, value: bson.Value) -> bson.Value from {} {
+    operator(name, [field.clone(), .Document(bson.doc().with(r"$literal", value))])
+}
+
+priv fn expression<M>(e: bson.Value) -> Filter<M> from {} { raw_filter(bson.doc().with(r"$expr", e)) }
 
 /// The first document that matches.
 pub fn Find.first<M: Model, R: bson.Decode>(q: Find<M, R>) -> Option<R> from {} needs { Store } fails { Error } {

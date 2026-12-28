@@ -25,6 +25,8 @@ let items = Item.find(f.stock.lt(5)).sort(f.name.asc()).limit(20).all()?
 | `f.stock.lt(5)`, `lte`, `gt`, `gte` | the value is smaller, smaller or equal, larger, larger or equal |
 | `f.sku.one_of(["B-10", "N-10"])` | the value is in the list. An empty list selects nothing |
 | `f.note.is_missing()` | the field is not in the document |
+| `f.sku.starts_with("B-")` | the text starts with `B-`. An index on the field makes this fast |
+| `f.name.contains("olt")` | the text contains `olt`. This is slow in a large collection: see [Search for words](#search-for-words) |
 
 `lt`, `lte`, `gt` and `gte` work on numbers, text, dates and IDs. On an enum they stop the build: MongoDB
 stores its name, so it would compare letters.
@@ -76,6 +78,23 @@ let one_line = c.lines.any(l.sku.eq("N-10").and(l.pieces.gt(5)))
 let two_lines = c.lines.any(l.sku.eq("N-10")).and(c.lines.any(l.pieces.gt(5)))
 ```
 
+## Search for words
+
+`typeo.text_search` finds documents that contain one or more of the words. It needs a [text index](indexes.md#search-for-words):
+
+```blood
+let found = Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
+```
+
+`.sort_by_score()` puts the best documents first. A search text can have `-word` for documents without this word, and
+`"two words"` for exactly this text.
+
+To combine the search with other conditions, start with a typed field, so that the build knows the model:
+
+```blood
+let bolts = Item.find(f.stock.gt(0).and(typeo.text_search("bolt"))).all()?
+```
+
 ## Sort and pages
 
 The first `.sort()` is the most important. The next one applies to documents that are equal in the first.
@@ -119,8 +138,11 @@ If your code fails, `.each` stops and fails with your error:
 Item.find(typeo.every()).each { item => std.sys.Stdio.write_out("${item.sku};${item.stock}\n")? }?
 ```
 
-- The order is the order of the IDs. With a `.sort()`, `.each` gives `Invalid`.
-- You can change the documents in your code. No document comes two times.
+- Without a `.sort()`, the order is the order of the IDs.
+- With a `.sort()`, make an index on the same fields and then the ID: `typeo.index([f.name.asc(), f.id.asc()])`. Without it, MongoDB
+  sorts the collection again for each 1,000 documents.
+- You can change the documents in your code. No document comes two times, unless your code changes a field of the sort.
+- A sort by an array, or by score, gives `Invalid`.
 - Your code can be slow: nothing stays open between two commands.
 - It does not see one state of the collection. If a different user inserts a document during the read, you possibly do not get it.
 - `.skip()` and `.limit()` work. At a `BadDocument`, it stops.
@@ -132,7 +154,7 @@ If you need only some fields, define a part of the model. MongoDB then sends onl
 ```blood
 @derive(typeo.Part)
 struct ItemStock {
-    @typeo.Part(id)
+    @typeo.Model(id)
     id: typeo.Id<Item>,
     name: str,
     stock: i64 = 0,
@@ -152,13 +174,37 @@ The build compares each field with the model. It must have the same name and the
 ```blood error="no field"
 @derive(typeo.Part)
 struct WrongPart {
-    @typeo.Part(id)
+    @typeo.Model(id)
     id: typeo.Id<Item>,
     nam: str,
 }
 ```
 
-A part works only for a model whose ID is a `typeo.Id`.
+If the ID of the model is not a `typeo.Id`, use `typeo.Key` with the type of the ID. `.raw` has the value. For some fields of a nested
+struct, use a smaller struct:
+
+```blood
+@derive(typeo.Model)
+@typeo.Model(collection: "countries")
+pub struct Country {
+    @typeo.Model(id)
+    pub code: str,
+    pub name: str,
+    pub capital: Address,
+}
+
+@derive(typeo.Nested)
+struct OnlyCity { city: str }
+
+@derive(typeo.Part)
+struct Capital {
+    @typeo.Model(id)
+    code: typeo.Key<Country, str>,
+    capital: OnlyCity,
+}
+```
+
+MongoDB then sends `_id` and `capital.city`. The build also compares the smaller struct with the one in the model.
 
 ## A filter sees the stored document
 

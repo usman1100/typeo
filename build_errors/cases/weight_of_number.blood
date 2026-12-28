@@ -1,0 +1,4 @@
+// error: Text
+namespace cases
+
+pub fn weight_of_number() -> typeo.Spec from {} { typeo.text_index([Item.fields().stock.weight(1)]) }

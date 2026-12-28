@@ -15,19 +15,94 @@ pub struct IndexDefinition {
     priv unique: bool,
     priv sparse: bool,
     priv expires_after: Option<u64>,
+    /// The documents that the index has. Empty for all.
+    priv partial: bson.Document,
+    /// Only for a text index: the weight of each field.
+    priv weights: bson.Document,
+    priv language: str,
 }
 
+priv fn definition(keys: bson.Document) -> IndexDefinition from {} {
+    IndexDefinition { keys: keys.clone(), unique: false, sparse: false, expires_after: .None, partial: bson.doc(), weights: bson.doc(), language: "" }
+}
+
+priv fn one<M: Model>(d: IndexDefinition) -> Spec from {} { Spec { collection: Model.collection<M>(), indexes: [d.clone()] } }
+
 /// An index on fields of one model, in order: `typeo.index([f.name.asc(), f.stock.desc()])`.
-pub fn index<M: Model>(fields: [Order<M>]) -> Spec from {} { several(fields, false) }
+pub fn index<M: Model>(fields: [Order<M>]) -> Spec from {} { one<M>(definition(keys_of(fields))) }
 
 /// An index that refuses a second document with the same values. MongoDB counts a missing field as
 /// a value here.
-pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {} { several(fields, true) }
+pub fn unique_index<M: Model>(fields: [Order<M>]) -> Spec from {} {
+    let d = definition(keys_of(fields))
+    d.unique = true
+    one<M>(d)
+}
 
-priv fn several<M: Model>(fields: [Order<M>], unique: bool) -> Spec from {} {
+/// An index of only the documents that `filter` selects. MongoDB uses it only for a read whose filter
+/// has the same condition, or a smaller one.
+///
+/// ```blood
+/// typeo.partial_index([f.name.asc()], f.stock.gt(0))
+/// ```
+///
+/// MongoDB accepts `eq`, `gt`, `gte`, `lt`, `lte`, `one_of`, `and` and `or` in this filter.
+pub fn partial_index<M: Model>(fields: [Order<M>], filter: Filter<M>) -> Spec from {} {
+    let d = definition(keys_of(fields))
+    d.partial = filter.document()
+    one<M>(d)
+}
+
+/// An index that refuses a second document with the same values, but only compares the documents that
+/// `filter` selects. See [[partial_index]].
+pub fn partial_unique_index<M: Model>(fields: [Order<M>], filter: Filter<M>) -> Spec from {} {
+    let d = definition(keys_of(fields))
+    d.unique = true
+    d.partial = filter.document()
+    one<M>(d)
+}
+
+/// A field that [[text_index]] can use.
+pub trait Text {}
+
+impl Text for str {}
+impl Text for Vec<str> {}
+
+/// One field of a [[text_index]].
+@derive(Eq, Show)
+pub struct Weight<M> {
+    priv path: str,
+    priv weight: u32,
+}
+
+/// The field in a [[text_index]]. A word in a field with weight 10 counts 10 times as much as one in a
+/// field with weight 1. The largest weight is 99,999.
+pub fn Field.weight<M, V: Text>(f: Field<M, V>, weight: u32) -> Weight<M> from {} { Weight { path: f.path.clone(), weight } }
+
+/// The index that [[text_search]] needs. A collection can have only one.
+///
+/// ```blood
+/// typeo.text_index([f.name.weight(10), f.note.weight(1)])
+/// ```
+///
+/// MongoDB finds different forms of a word, such as `bolt` and `bolts`, by the rules of `language`.
+/// `"none"` finds only the same word.
+pub fn text_index<M: Model>(fields: [Weight<M>], language: str = "english") -> Spec from {} {
+    let (keys, weights) = (bson.doc(), bson.doc())
+    for f in fields {
+        keys.push(f.path, "text")
+        weights.push(f.path, f.weight.to_i32())
+    }
+    let d = definition(keys)
+    d.weights = weights
+    d.language = language.clone()
+    one<M>(d)
+}
+
+priv fn keys_of<M>(fields: [Order<M>]) -> bson.Document from {} {
     let keys = bson.doc()
     for f in fields { keys.push(f.path, f.direction) }
-    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique, sparse: false, expires_after: .None }] }
+    keys
 }
 
 /// Dates, which [[expiring_index]] can use.
@@ -42,8 +117,9 @@ priv const MAX_EXPIRY: u64 = 2_147_483_647
 /// An index that deletes documents: MongoDB deletes a document `seconds` after the date in `field`,
 /// or up to some minutes later. A document that does not have the field stays.
 pub fn expiring_index<M: Model, V: Date>(field: Field<M, V>, seconds: u64) -> Spec from {} {
-    let keys = bson.doc().with(field.path, 1i32)
-    Spec { collection: Model.collection<M>(), indexes: [IndexDefinition { keys, unique: false, sparse: false, expires_after: .Some(seconds) }] }
+    let d = definition(bson.doc().with(field.path, 1i32))
+    d.expires_after = .Some(seconds)
+    one<M>(d)
 }
 
 /// The name of an index in a collection.
@@ -88,7 +164,16 @@ pub fn sync_indexes(specs: [Spec]) -> SyncReport from {} needs { Store } fails {
         }
         for w in s.indexes {
             if has_index(stored, w.keys)? { continue }
-            let c = IndexCommand { collection: s.collection.clone(), keys: w.keys.clone(), unique: w.unique, sparse: w.sparse, expires_after: w.expires_after }
+            let c = IndexCommand {
+                collection: s.collection.clone(),
+                keys: w.keys.clone(),
+                unique: w.unique,
+                sparse: w.sparse,
+                expires_after: w.expires_after,
+                partial: w.partial.clone(),
+                weights: w.weights.clone(),
+                language: w.language.clone(),
+            }
             try { Store.create_index(c)? } catch { e => fail from_store(e) }
             report.created.push(IndexName { collection: s.collection.clone(), name: index_name(w.keys) })
         }
@@ -106,6 +191,10 @@ priv fn together(specs: [Spec]) -> Vec<Spec> from {} fails { Error } {
         for d in s.indexes {
             check_keys(d.keys)?
             if d.expires_after is .Some(n) && n > MAX_EXPIRY { fail .Invalid { field: index_name(d.keys), rule: "max $MAX_EXPIRY seconds" } }
+            for e in d.weights.entries() {
+                let n = e.value.as_i64() ?? 0
+                if n < 1 || n > 99_999 { fail .Invalid { field: e.key.clone(), rule: "a weight from 1 to 99999" } }
+            }
             match wanted(out[at].indexes, d.keys) {
                 .None => out[at].indexes.push(d.clone()),
                 .Some(other) => if other != d { fail .Invalid { field: index_name(d.keys), rule: "one definition for each index" } },
@@ -122,6 +211,12 @@ priv fn check_keys(keys: bson.Document) fails { Error } {
         if seen.contains(e.key) { fail .Invalid { field: e.key.clone(), rule: "each field one time in an index" } }
         seen.push(e.key.clone())
     }
+}
+
+/// The server lists a text index with the keys `_fts` and `_ftsx`, not with its fields.
+priv fn is_text(keys: bson.Document) -> bool {
+    for e in keys.entries() { if e.value == bson.Value.Str("text") { return true } }
+    false
 }
 
 priv fn wanted(all: Vec<IndexDefinition>, keys: bson.Document) -> Option<IndexDefinition> from {} {
@@ -147,6 +242,8 @@ priv fn listed_index(d: bson.Document) -> (str, bson.Document) from {} fails { E
 /// The order of the fields is a part of an index. The type of a direction is not: the shell stores
 /// 1 as a double.
 priv fn same_keys(a: bson.Document, b: bson.Document) -> bool {
+    // A collection can have only one text index, so two of them are always the same one.
+    if is_text(a) || is_text(b) { return is_text(a) && is_text(b) }
     let (x, y) = (a.entries(), b.entries())
     if x.len() != y.len() { return false }
     for i in 0..x.len() {
@@ -166,32 +263,55 @@ priv fn direction(v: bson.Value) -> i64 {
     }
 }
 
-/// An option that typeo does not know, such as `partialFilterExpression`, makes the index different.
+/// The same weights. The server sorts them by name.
+priv fn same_weights(a: bson.Document, b: bson.Document) -> bool {
+    if a.entries().len() != b.entries().len() { return false }
+    for e in a.entries() {
+        let .Some(other) = b.get_view(e.key) else { return false }
+        if whole(other) != whole(e.value) { return false }
+    }
+    true
+}
+
+/// A number that the shell possibly stored as a double. -1 if it is not a whole number from 0.
+priv fn whole(v: bson.Value) -> i64 {
+    match v {
+        .Double(x) => if x >= 0.0 && x <= MAX_EXPIRY.to_f64() { x.to_i64() } else { -1 },
+        _ => v.as_i64() ?? -1,
+    }
+}
+
+/// An option that typeo does not know, such as `collation`, makes the index different.
 priv fn same_options(w: IndexDefinition, stored: bson.Document) -> bool {
     let (unique, sparse) = (false, false)
     let expires_after: Option<i64> = .None
+    let (weights, language) = (bson.doc(), "")
+    let partial: bson.Value = .Document(bson.doc())
+    // A text index can also have normal keys, which typeo does not make.
+    if is_text(w.keys) && !(stored.get_view("key") is .Some(.Document(k)) && k.entries().len() == 2) { return false }
     for e in stored.entries() {
         match e.key {
             "v" | "key" | "name" | "ns" | "background" => {},
             "unique" => { unique = e.value == bson.Value.Bool(true) },
             "sparse" => { sparse = e.value == bson.Value.Bool(true) },
             "expireAfterSeconds" => {
-                expires_after = match e.value {
-                    // The shell stores a double.
-                    .Double(x) => if x >= 0.0 && x <= MAX_EXPIRY.to_f64() { .Some(x.to_i64()) } else { .Some(-1) },
-                    _ => .Some(e.value.as_i64() ?? -1),
-                }
+                expires_after = .Some(whole(e.value))
             },
+            "partialFilterExpression" => { partial = e.value.clone() },
+            "weights" => { if e.value is .Document(d) { weights = d.clone() } },
+            "default_language" => { language = (e.value.as_str_view() ?? "").to_owned() },
+            "language_override" | "textIndexVersion" => {},
             _ => return false,
         }
     }
     let wanted_expiry: Option<i64> = if w.expires_after is .Some(n) { .Some(n.to_i64()) } else { .None }
-    unique == w.unique && sparse == w.sparse && expires_after == wanted_expiry
+    unique == w.unique && sparse == w.sparse && expires_after == wanted_expiry && partial == bson.Value.Document(w.partial.clone())
+        && language == w.language && same_weights(weights, w.weights)
 }
 
 /// The name that MongoDB gives, such as `name_1_stock_-1`.
 priv fn index_name(keys: bson.Document) -> str {
-    std.text.join([ "${e.key}_${direction(e.value)}" for e in keys.entries() ], "_")
+    std.text.join([ "${e.key}_${if e.value == bson.Value.Str("text") { "text" } else { "${direction(e.value)}" }}" for e in keys.entries() ], "_")
 }
 
 // Called by the code that `@derive(typeo.Model)` writes. Not for direct use.
@@ -203,9 +323,14 @@ pub fn Spec.derived<M: Model>(indexes: Vec<IndexDefinition>) -> Spec from {} {
 /// `kind` is `index`, `unique`, or `unique_optional`. The last one is sparse: if not, MongoDB would
 /// refuse a second document that does not have the field.
 pub fn IndexDefinition.derived(field: str, kind: str) -> IndexDefinition from {} {
-    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: kind != "index", sparse: kind == "unique_optional", expires_after: .None }
+    let d = definition(bson.doc().with(field, 1i32))
+    d.unique = kind != "index"
+    d.sparse = kind == "unique_optional"
+    d
 }
 
 pub fn IndexDefinition.derived_expiring(field: str, seconds: i64) -> IndexDefinition from {} {
-    IndexDefinition { keys: bson.doc().with(field, 1i32), unique: false, sparse: false, expires_after: .Some(seconds.to_u64()) }
+    let d = definition(bson.doc().with(field, 1i32))
+    d.expires_after = .Some(seconds.to_u64())
+    d
 }

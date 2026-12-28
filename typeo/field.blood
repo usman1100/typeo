@@ -83,6 +83,31 @@ pub fn Field.any<M, E>(f: Field<M, Vec<E>>, filter: Filter<E>) -> Filter<M> from
     Filter { query: bson.doc().with(f.path, bson.doc().with(r"$elemMatch", filter.query)) }
 }
 
+/// The text starts with `text`. An index on the field makes this fast.
+pub fn Field.starts_with<M>(f: Field<M, str>, text: str) -> Filter<M> from {} { pattern(f, "^${escaped(text)}") }
+
+/// The text contains `text`, with the same capital letters. MongoDB reads the text of each document, so
+/// this is slow in a large collection: see [[text_search]].
+pub fn Field.contains<M>(f: Field<M, str>, text: str) -> Filter<M> from {} { pattern(f, escaped(text)) }
+
+priv fn pattern<M>(f: Field<M, str>, regex: str) -> Filter<M> from {} {
+    Filter { query: bson.doc().with(f.path, bson.doc().with(r"$regex", regex)) }
+}
+
+/// A pattern that finds exactly `text`.
+priv fn escaped(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        let plain = b >= 128 || b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122
+        // A regular expression in BSON cannot have a zero byte.
+        if b == 0 { out.push_str("\\x00") } else {
+            if !plain { out.push_byte(92) }
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
 /// One part of a sort or of an index.
 @derive(Eq, Show)
 pub struct Order<M> {

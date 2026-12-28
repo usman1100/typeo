@@ -31,3 +31,15 @@ pub struct Order {
     pub id: typeo.Id<Order>,
     pub total: i64,
 }
+
+@derive(typeo.Nested)
+pub struct Address { pub city: str, pub zip: Option<str> }
+
+@derive(typeo.Model)
+@typeo.Model(collection: "countries")
+pub struct Country {
+    @typeo.Model(id)
+    pub code: str,
+    pub name: str,
+    pub capital: Address,
+}

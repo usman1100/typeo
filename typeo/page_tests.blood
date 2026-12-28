@@ -14,7 +14,7 @@ struct Note {
 
 @derive(typeo.Part, Eq, Show)
 struct NoteTitle {
-    @typeo.Part(id)
+    @typeo.Model(id)
     note: typeo.Id<Note>,
     title: str,
     size: i64 = 0,
@@ -87,7 +87,7 @@ test "each keeps a limit, also at the end of a page" {
     }
 }
 
-test "each stops at an error of the caller, a bad document or a sort" {
+test "each stops at an error of the caller, a bad document or a sort by score" {
     provide { typeo.Recorder } {
         typeo.RecorderControl.reply(notes(0, 1000)?)
         let seen: u64 = 0
@@ -105,7 +105,82 @@ test "each stops at an error of the caller, a bad document or a sort" {
 
         typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", bson.ObjectId.ZERO)]))
         assert (try Note.find(typeo.every()).each { _n => seen += 1 }) is .Err(.BadDocument { path, .. }) && path == "title"
-        assert (try Note.find(typeo.every()).sort(Note.fields().title.asc()).each { _n => seen += 1 }) is .Err(.Invalid { field, .. }) && field == "title"
+        assert (try Note.find(typeo.every()).sort_by_score().each { _n => seen += 1 }) is .Err(.Invalid { .. })
         assert seen == 3 && typeo.RecorderControl.sent().len() == 2
+    }
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct Spot { city: str, zip: Option<str> }
+
+@derive(typeo.Nested, Eq, Show)
+struct Branch { name: str, place: Spot, stock: i64 = 0 }
+
+@derive(typeo.Model, Eq, Show)
+@typeo.Model(collection: "countries")
+struct Country {
+    @typeo.Model(id)
+    code: str,
+    name: str,
+    capital: Option<Spot>,
+    shops: Vec<Branch> = [],
+}
+
+@derive(typeo.Nested, Eq, Show)
+struct City { city: str }
+
+@derive(typeo.Nested, Eq, Show)
+struct ShopCity { place: City, stock: i64 = 0 }
+
+@derive(typeo.Part, Eq, Show)
+struct CountryCities {
+    @typeo.Model(id)
+    code: typeo.Key<Country, str>,
+    capital: Option<City>,
+    shops: Vec<ShopCity> = [],
+}
+
+test "a part can have a different kind of ID, and parts of nested structs" {
+    provide { typeo.Recorder } {
+        let place = bson.doc().with("city", "Lahore")
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", "PK").with("shops", bson.array([bson.doc().with("place", place)]))]))
+        let all = CountryCities.find(Country.fields().code.eq("PK")).all()?
+        assert all == [CountryCities { code: typeo.Key.of("PK"), capital: .None, shops: [ShopCity { place: City { city: "Lahore" } }] }]
+        assert typeo.RecorderControl.sent()[0] is .Find(c) && c.projection.to_json() == r#"{"_id":1,"capital.city":1,"shops.place.city":1,"shops.stock":1}"#
+        assert typeo.RecorderControl.sent()[0] is .Find(c) && c.filter.to_json() == r#"{"_id":{"$eq":"PK"}}"#
+    }
+}
+
+test "each with a sort continues after the last values" {
+    provide { typeo.Recorder } {
+        let (f, p) = (Country.fields(), Spot.fields())
+        let documents: Vec<bson.Document> = []
+        for i in 0..1000 { documents.push(bson.doc().with("_id", "c$i").with("name", "n").with("capital", bson.doc().with("city", "x"))) }
+        typeo.RecorderControl.reply(.Documents(documents))
+        typeo.RecorderControl.reply(.Documents([]))
+        let seen: u64 = 0
+        CountryCities.find(typeo.every()).sort(f.name.desc()).sort(f.capital.at(p.zip).asc()).each { _c => seen += 1 }?
+        assert seen == 1000
+        let sent = typeo.RecorderControl.sent()
+        assert sent[0] is .Find(c) && c.sort.to_json() == r#"{"name":-1,"capital.zip":1,"_id":1}"#
+        assert sent[0] is .Find(c) && c.projection.to_json() == r#"{"_id":1,"capital.city":1,"shops.place.city":1,"shops.stock":1,"name":1,"capital.zip":1}"#
+        let text = if sent[1] is .Find(c) { c.filter.to_json() } else { "" }
+        assert text.contains(r#"{"$expr":{"$lte":["$name",{"$literal":"n"}]}}"#)
+        assert text.contains(r#"{"$gt":[{"$ifNull":["$capital.zip",null]},{"$literal":null}]}"#)
+        assert text.contains(r#"{"$gt":["$_id",{"$literal":"c999"}]}"#)
+    }
+}
+
+test "each refuses an array in the sort, and stops a sort at the ID" {
+    provide { typeo.Recorder } {
+        let f = Country.fields()
+        typeo.RecorderControl.reply(.Documents([bson.doc().with("_id", "a").with("name", "n").with("shops", bson.array([bson.doc()]))]))
+        typeo.RecorderControl.reply(.Documents([]))
+        assert (try CountryCities.find(typeo.every()).sort(f.shops.asc()).each { _c => {} }) is .Err(.Invalid { field, .. }) && field == "shops"
+        Country.find(typeo.every()).sort(f.code.desc()).sort(f.name.asc()).each { _c => {} }?
+        let sent = typeo.RecorderControl.sent()
+        assert sent[1] is .Find(c) && c.sort.to_json() == r#"{"_id":-1}"#
+        // The full field takes the place of its parts.
+        assert sent[0] is .Find(c) && c.projection.to_json() == r#"{"_id":1,"capital.city":1,"shops":1}"#
     }
 }

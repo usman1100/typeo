@@ -23,6 +23,16 @@ pub fn Filter.not<M>(f: Filter<M>) -> Filter<M> from {} { joined(r"$nor", [f.que
 /// Selects all documents of a model.
 pub fn every<M>() -> Filter<M> { Filter { query: bson.doc() } }
 
+/// Selects documents that contain one or more of the words in `text`. The collection needs a
+/// [[text_index]]. If not, the read fails with [[Error.Store]].
+///
+/// ```blood
+/// Item.find(typeo.text_search("steel bolt")).sort_by_score().limit(20).all()?
+/// ```
+///
+/// A user can write `-word` for documents without the word, and `"two words"` for exactly this text.
+pub fn text_search<M>(text: str) -> Filter<M> from {} { Filter { query: bson.doc().with(r"$text", bson.doc().with(r"$search", text)) } }
+
 /// A filter that typeo cannot express. typeo does not check its fields or types, so never build it
 /// from a document that a user sent.
 pub fn raw_filter<M>(query: bson.Document) -> Filter<M> from {} { Filter { query: query.clone() } }

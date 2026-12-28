@@ -84,8 +84,16 @@ pub layer Live(db: view mongo.Database): typeo.Store needs { mongo.Io } fails { 
 
     fn create_index(c: typeo.IndexCommand) fails { typeo.StoreError } {
         let more = if c.sparse { bson.doc().with("sparse", true) } else { bson.doc() }
+        if !c.weights.is_empty() {
+            more.insert("weights", c.weights)
+            more.insert("default_language", c.language)
+            // By default, MongoDB reads the language of each document from its field `language`, and
+            // refuses a document where this field has a different use.
+            more.insert("language_override", "_text_language")
+        }
         let expiry: Option<u32> = if c.expires_after is .Some(seconds) { .Some(seconds.to_u32()) } else { .None }
-        try { let _ = db.collection(c.collection).create_index(c.keys, mongo.IndexOptions { unique: c.unique, expire_after_seconds: expiry, more })? } catch { e => fail store_error(e) }
+        let options = mongo.IndexOptions { unique: c.unique, expire_after_seconds: expiry, partial_filter: c.partial.clone(), more }
+        try { let _ = db.collection(c.collection).create_index(c.keys, options)? } catch { e => fail store_error(e) }
     }
 }
 

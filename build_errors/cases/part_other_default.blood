@@ -3,7 +3,7 @@ namespace cases
 
 @derive(typeo.Part)
 pub struct PartOtherDefault {
-    @typeo.Part(id)
+    @typeo.Model(id)
     pub id: typeo.Id<Item>,
     pub stock: i64 = 1,
 }

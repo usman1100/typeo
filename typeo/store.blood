@@ -114,6 +114,12 @@ pub struct IndexCommand {
     pub sparse: bool,
     /// MongoDB deletes a document this number of seconds after the date in the field.
     pub expires_after: Option<u64> = .None,
+    /// The index has only the documents that this filter selects. Empty for all.
+    pub partial: bson.Document = bson.Document.new(),
+    /// For a text index: the weight of each field. Empty for other indexes.
+    pub weights: bson.Document = bson.Document.new(),
+    /// For a text index: the language of the text. Empty for other indexes.
+    pub language: str = "",
 }
 
 /// Sends commands to MongoDB. A function that has `needs { typeo.Store }` can use the network.

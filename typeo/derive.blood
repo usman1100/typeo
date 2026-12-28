@@ -2,6 +2,9 @@
 /// functions that it calls.
 namespace typeo
 
+/// The attributes that only a field of a model can have.
+priv const FIELD_RULES: [str; 9] = ["unique", "index", "expires_after", "created", "updated", "min", "max", "min_len", "max_len"]
+
 priv struct Planned {
     priv field: std.meta.Field,
     /// The name in MongoDB.
@@ -101,7 +104,7 @@ priv fn planned_fields(s: std.meta.Schema, derive: str) -> Vec<Planned> fails { 
         let (unique, index) = (std.meta.attr_bool(f.attrs, "unique")?, std.meta.attr_bool(f.attrs, "index")?)
         if is_id && (unique || index) { fail refuse(f.name, "the ID always has a unique index") }
         if unique && index { fail refuse(f.name, "`unique` also makes an index, so remove `index`") }
-        if derive != "typeo.Nested" && !is_id && f.name == "_id" { fail refuse(f.name, "mark this field with `@${derive}(id)`") }
+        if derive != "typeo.Nested" && !is_id && f.name == "_id" { fail refuse(f.name, "mark this field with `@typeo.Model(id)`") }
         let inner = std.meta.instance_item(s, f.ty, "std.Option")
         if is_id && inner is .Some(_) { fail refuse(f.name, "the ID cannot be optional") }
         if inner is .Some(t) && is_refined(s, t) {
@@ -134,7 +137,7 @@ priv fn planned_fields(s: std.meta.Schema, derive: str) -> Vec<Planned> fails { 
             updated,
         })
     }
-    if derive != "typeo.Nested" && ids != 1 { fail refuse("", "mark exactly one field with `@${derive}(id)`") }
+    if derive != "typeo.Nested" && ids != 1 { fail refuse("", "mark exactly one field with `@typeo.Model(id)`") }
     if created_fields > 1 || updated_fields > 1 { fail refuse("", "mark one field or none with `created`, and one or none with `updated`") }
     out
 }
@@ -306,7 +309,7 @@ priv fn check_contained(s: std.meta.Schema) fails { std.meta.Refused } {
         if i == s.target.id { continue }
         let .Struct { fields, .. } = s.defs[i].shape else { continue }
         for f in fields {
-            for key in ["unique", "index", "expires_after", "created", "updated", "min", "max", "min_len", "max_len"] {
+            for key in FIELD_RULES {
                 if std.meta.has_attr(f.attrs, key)? {
                     fail refuse("", "`${key}` on `${s.defs[i].name}.${f.name}` has no effect in a nested struct: use a refined type or `typeo.index`")
                 }
@@ -475,12 +478,90 @@ priv fn plan_nested(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     std.meta.items(b, items)
 }
 
-/// The model that the ID of a part names.
+/// The model that the ID of a part names, after a check of the type of the ID.
 priv fn model_of(s: std.meta.Schema, id: Planned) -> (std.meta.Def, std.meta.Ty) fails { std.meta.Refused } {
-    let hint = "the ID of a part has the type `typeo.Id<Item>`, where `Item` is the model"
-    let .Some(model) = std.meta.instance_item(s, id.field.ty, "typeo.Id") else { fail refuse(id.field.name, hint) }
+    let hint = "the ID of a part has the type `typeo.Id<Item>` or `typeo.Key<Item, str>`, where `Item` is the model"
+    let model = match std.meta.instance_item(s, id.field.ty, "typeo.Id") {
+        .Some(m) => m,
+        .None => match std.meta.ty_node(s, id.field.ty) {
+            .Named { def, args } => if std.meta.def_info(s, def).path == "typeo.Key" && args.len() == 2 { args[0] } else { fail refuse(id.field.name, hint) },
+            _ => fail refuse(id.field.name, hint),
+        },
+    }
     let .Named { def, .. } = std.meta.ty_node(s, model) else { fail refuse(id.field.name, hint) }
     (def, model)
+}
+
+/// The type of the ID in the model must be the same, or the plain type of the `typeo.Key`.
+priv fn check_part_id(s: std.meta.Schema, id: Planned, fields: Vec<std.meta.Field>, model: str) fails { std.meta.Refused } {
+    for f in fields {
+        if !std.meta.attr_bool(f.attrs, "id")? { continue }
+        if f.ty.id == id.field.ty.id { return }
+        if std.meta.ty_node(s, id.field.ty) is .Named { args, .. } && args.len() == 2 && args[1].id == f.ty.id { return }
+        fail refuse(id.field.name, "the ID of `$model` has a different type")
+    }
+    fail refuse(id.field.name, "`$model` is not a model")
+}
+
+/// The field with this name, or the refusal if there is none.
+priv fn field_named(fields: Vec<std.meta.Field>, name: str, at: str, model: str) -> std.meta.Field fails { std.meta.Refused } {
+    for f in fields { if f.name == name { return f.clone() } }
+    fail refuse(at, "the model `$model` has no field `$name`")
+}
+
+/// The type inside `Option` and `Vec`, and how they are nested.
+priv fn unwrapped(s: std.meta.Schema, t: std.meta.Ty) -> (std.meta.Ty, str) {
+    let (inner, around) = (t, "")
+    loop {
+        if std.meta.instance_item(s, inner, "std.Option") is .Some(o) {
+            inner = o
+            around.push("o")
+        } else if std.meta.instance_item(s, inner, "std.Vec") is .Some(v) {
+            inner = v
+            around.push("v")
+        } else {
+            return (inner, around)
+        }
+    }
+}
+
+/// The paths of a field whose struct has fewer fields than the struct in the model.
+priv fn smaller(s: std.meta.Schema, p: std.meta.Field, f: std.meta.Field, model: str, prefix: str, place: str, depth: u64) -> Vec<str> fails { std.meta.Refused } {
+    let different = "`${p.name}` has a different type in the model `$model`"
+    let ((a, around_a), (b, around_b)) = (unwrapped(s, p.ty), unwrapped(s, f.ty))
+    // A struct with fewer fields. A struct that contains itself cannot go deeper than this.
+    if around_a != around_b || depth > 8 { fail refuse(place, different) }
+    let .Named { def: small, .. } = std.meta.ty_node(s, a) else { fail refuse(place, different) }
+    let .Named { def: large, .. } = std.meta.ty_node(s, b) else { fail refuse(place, different) }
+    let .Struct { fields: inner, .. } = std.meta.def_info(s, small).shape else { fail refuse(place, different) }
+    if inner.is_empty() || std.meta.is_positional(inner) { fail refuse(place, different) }
+    compare_fields(s, inner, large, "$prefix${p.name}.", place, depth + 1)?
+}
+
+priv fn place_of(at: str, name: str) -> str { if at.is_empty() { name.clone() } else { at.clone() } }
+
+/// Compares fields of a part with fields of the model, and gives their paths. `at` is the field of the
+/// part that has the problem, or empty at the top.
+priv fn compare_fields(s: std.meta.Schema, mine: Vec<std.meta.Field>, model: std.meta.Def, prefix: str, at: str, depth: u64) -> Vec<str> fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, model)
+    let .Struct { fields, .. } = info.shape else { fail refuse(at, "`${info.name}` is not a struct") }
+    let out: Vec<str> = []
+    for p in mine {
+        let place = place_of(at, p.name)
+        let f = field_named(fields, p.name, place, info.name)?
+        if f.ty.id == p.ty.id {
+            out.push("$prefix${p.name}")
+        } else {
+            for path in smaller(s, p, f, info.name, prefix, place, depth)? { out.push(path.clone()) }
+        }
+        if p.default is .Required && !(f.default is .Required) {
+            fail refuse(place, "`${p.name}` has a default in the model `${info.name}`, so it needs the same default here")
+        }
+        if p.default is .Literal { value: a } && f.default is .Literal { value: b } && !same_literal(a, b) {
+            fail refuse(place, "`${p.name}` has a different default in the model `${info.name}`")
+        }
+    }
+    out
 }
 
 priv fn same_literal(a: std.meta.Literal, b: std.meta.Literal) -> bool {
@@ -505,24 +586,15 @@ priv fn same_literal(a: std.meta.Literal, b: std.meta.Literal) -> bool {
     }
 }
 
-/// Compares the fields of a part with the fields of its model.
-priv fn check_part(s: std.meta.Schema, plan: Vec<Planned>, model: std.meta.Def) fails { std.meta.Refused } {
+/// Compares a part with its model, and gives the paths of the fields of the part.
+priv fn check_part(s: std.meta.Schema, plan: Vec<Planned>, id: Planned, model: std.meta.Def) -> Vec<str> fails { std.meta.Refused } {
     let info = std.meta.def_info(s, model)
     let .Struct { fields, .. } = info.shape else { fail refuse("", "`${info.name}` is not a model") }
-    for p in plan {
-        if p.is_id { continue }
-        let name = p.field.name
-        let same: Option<std.meta.Field> = .None
-        for f in fields { if f.name == name { same = .Some(f.clone()) } }
-        let .Some(f) = same else { fail refuse(name, "the model `${info.name}` has no field `${name}`") }
-        if f.ty.id != p.field.ty.id { fail refuse(name, "`${name}` has a different type in the model `${info.name}`") }
-        if p.field.default is .Required && !(f.default is .Required) {
-            fail refuse(name, "`${name}` has a default in the model `${info.name}`, so it needs the same default here")
-        }
-        if p.field.default is .Literal { value: mine } && f.default is .Literal { value: other } && !same_literal(mine, other) {
-            fail refuse(name, "`${name}` has a different default in the model `${info.name}`")
-        }
-    }
+    check_part_id(s, id, fields, info.name)?
+    let out: Vec<str> = ["_id"]
+    let rest = [ p.field.clone() for p in plan if !p.is_id ]
+    for path in compare_fields(s, rest, model, "", "", 0)? { out.push(path.clone()) }
+    out
 }
 
 /// A part of a model: the BSON mapping, and `find` with a filter for the model.
@@ -530,10 +602,15 @@ priv fn plan_part(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
     std.meta.check_target_non_linear(s)?
     std.meta.check_target_non_generic(s, "typeo.Part")?
     let plan = planned_fields(s, "typeo.Part")?
+    for p in plan {
+        for key in FIELD_RULES {
+            if std.meta.has_attr(p.field.attrs, key)? { fail refuse(p.field.name, "`${key}` has no effect in a part: the model has the rules and the indexes") }
+        }
+    }
     let id = plan[0].clone()
     for p in plan { if p.is_id { id = p.clone() } }
     let (model_def, model) = model_of(s, id)?
-    check_part(s, plan, model_def)?
+    let paths = check_part(s, plan, id, model_def)?
     let owner = std.meta.def_info(s, s.target).name
     let b = std.meta.builder(s)
     let part = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -544,11 +621,11 @@ priv fn plan_part(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
     let body: std.meta.Expr = quote { $find::<$model, $part>($filter) }
     let by_filter: Vec<std.meta.ParamSig> = [std.meta.ParamSig { name: "filter", ty: filter_ty, convention: .Read, attrs: [], refined: .None }]
     let names: Vec<std.meta.Expr> = []
-    for p in plan { names.push(std.meta.str_lit(mut b, p.key)) }
-    let keys: std.meta.Expr = quote { [..$names] }
+    for p in paths { names.push(std.meta.str_lit(mut b, p)) }
+    let listed: std.meta.Expr = quote { [..$names] }
     let items: Vec<std.meta.Item> = [
         function("${owner}.find", by_filter, find_ty, body),
-        .Impl { trait_def: s.trait_def, self_type: part, fns: [std.meta.ImplFn { name: "keys", overflow: .Default, body: keys }] },
+        .Impl { trait_def: s.trait_def, self_type: part, fns: [std.meta.ImplFn { name: "paths", overflow: .Default, body: listed }] },
     ]
     for m in codec(mut b, s, plan, part)? { items.push(m.clone()) }
     std.meta.items(b, items)
