@@ -3,7 +3,7 @@
 You will build a program that sells parts from a stock. It never sells a part that is not there, also
 when two buyers act at the same time. You will test it with no server, then run it on MongoDB.
 
-You need Blood 0.0.25 and Docker.
+You need Blood 0.0.26 and Docker.
 
 ## 1. Make the project
 
@@ -24,7 +24,7 @@ my_app/
 
 ```blood file=workspace.blood
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     members: ["shop"]
     grants: [
         Grant { via: ["mongo", "tls"], caps: [.Fs] }
@@ -42,10 +42,10 @@ Package {
     entry: "shop.main"
     caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio]
     deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.3" } }
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
         Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v1.0.0", path: "typeo" }, caps: [] }

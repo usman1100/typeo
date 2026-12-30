@@ -1,6 +1,6 @@
 # Work on typeo
 
-You need Blood 0.0.25, Python 3 and Docker. Before a pull request, run:
+You need Blood 0.0.26, Python 3 and Docker. Before a pull request, run:
 
 ```sh
 blood check && blood lint && blood test --skip-tag live

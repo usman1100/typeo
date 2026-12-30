@@ -9,7 +9,7 @@
 
 [![ci](https://github.com/usman1100/typeo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/usman1100/typeo/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/usman1100/typeo?color=f0564a)](https://github.com/usman1100/typeo/releases)
-[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b3262e)](https://github.com/anomalyco/blood)
+[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b3262e)](https://github.com/anomalyco/blood)
 [![MongoDB 7 and 8](https://img.shields.io/badge/MongoDB-7%20%7C%208-00684a)](docs/limits.md)
 [![license](https://img.shields.io/github/license/usman1100/typeo)](LICENSE)
 
@@ -87,7 +87,7 @@ Also: [totals](docs/totals.md), [text search](docs/read.md#search-for-words), [i
 
 ## Start
 
-You need Blood 0.0.25 and Docker. Make an empty folder and add three files. Open each part below to copy them.
+You need Blood 0.0.26 and Docker. Make an empty folder and add three files. Open each part below to copy them.
 
 <details>
 <summary><b>1. The two setup files</b></summary>
@@ -96,7 +96,7 @@ You need Blood 0.0.25 and Docker. Make an empty folder and add three files. Open
 
 ```blood file=workspace.blood
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     members: ["shop"]
     grants: [
         Grant { via: ["mongo", "tls"], caps: [.Fs] }
@@ -115,7 +115,7 @@ Package {
     deps: [
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
         Dep { name: "typeo", source: .Git { url: "https://github.com/usman1100/typeo", tag: "v1.0.0", path: "typeo" }, caps: [] }
