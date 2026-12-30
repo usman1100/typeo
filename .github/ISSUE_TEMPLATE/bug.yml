@@ -30,6 +30,6 @@ body:
     id: versions
     attributes:
       label: Versions
-      placeholder: typeo 1.0.0, Blood 0.0.25, MongoDB 8, macOS
+      placeholder: typeo 1.0.0, Blood 0.0.26, MongoDB 8, macOS
     validations:
       required: true

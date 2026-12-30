@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+typeo now needs Blood 0.0.26, bson.blood 0.1.4 and mongo.blood 0.2.3. The code of typeo is the same.
+
+- If your `package.blood` lists `bson` or `mongo`, change their tags to `v0.1.4` and `v0.2.3`, set `toolchain: "0.0.26"` in
+  `workspace.blood`, and run `blood pkg lock`.
+- Blood 0.0.27 and 0.0.28 are not supported yet, because mongo.blood does not support them yet.
+
 ## 1.0.0 (2026-12-28)
 
 The names and the behavior of typeo are now stable. See [Upgrade](docs/upgrade.md) for the exact promise. The code is the same as in 0.9.
