@@ -12,6 +12,7 @@
 [![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b3262e)](https://github.com/anomalyco/blood)
 [![MongoDB 7 and 8](https://img.shields.io/badge/MongoDB-7%20%7C%208-00684a)](docs/limits.md)
 [![license](https://img.shields.io/github/license/usman1100/typeo)](LICENSE)
+[![BloodPkg](https://bloodpkg.org/badge/usman1100/typeo.svg)](https://bloodpkg.org/pkg/usman1100/typeo/)
 
 [Start](#start) · [Tutorial](docs/tutorial.md) · [Guides](#documentation) · [Reference](docs/reference.md) · [Coming from Mongoose](docs/mongoose.md)
 
